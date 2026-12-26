@@ -2,7 +2,7 @@
 //! done once and kept, the app changes, the way stops, the rest is done by hand, and
 //! the way kept anew goes through. The app's own state tells what happened.
 //! `fixtures/build.sh && cargo test --release --test mcp -- --ignored --nocapture`
-#![cfg(target_os = "macos")]
+#![cfg(all(target_os = "macos", feature = "hand"))]
 
 use std::{
     fs,

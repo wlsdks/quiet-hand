@@ -39,3 +39,9 @@ pub fn permission(bundle_id: &str, ask: bool) -> Permission {
         Permission::None
     }
 }
+
+/// Whether macOS lets this program reach any app at all. With `ask`, macOS asks the person
+/// and puts this program into its list; the question about one app alone does not do that.
+pub fn permission_at_all(ask: bool) -> bool {
+    ax::trusted(None, ask)
+}

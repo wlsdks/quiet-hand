@@ -1,7 +1,7 @@
 //! Ordinary tasks on three sample apps that stay behind. What happened is read
 //! from the app's own state file, never from the hand's answer.
 //! `fixtures/build.sh && cargo test --release --test samples -- --ignored --nocapture`
-#![cfg(target_os = "macos")]
+#![cfg(all(target_os = "macos", feature = "hand"))]
 
 use std::{
     collections::BTreeMap,

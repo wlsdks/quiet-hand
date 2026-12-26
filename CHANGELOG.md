@@ -2,6 +2,11 @@
 
 Versions are 0.0.x for now: any of them may change the interface.
 
+## 0.0.2 (not released)
+
+- Other programs can build on it: `never` tells which apps stay shut, `permission_at_all` puts the program into macOS's list,
+  and without the default feature `hand` only the types and rules are left, on any system.
+
 ## 0.0.1 (2026-12-27)
 
 The first release.

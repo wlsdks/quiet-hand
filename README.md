@@ -108,6 +108,9 @@ let report = hand.act(&Act::Press { part: save })?;
 println!("{:?}\n{}", report.outcome, change_as_text(&report.change));
 ```
 
+A program that lets a model choose the app asks `never(bundle_id)` first: it tells which apps stay shut, as `quiet-hand mcp`
+does by itself. With `default-features = false` only the types and rules are left, for the part that decides and never presses.
+
 `quiet-hand <pid>` does the same line by line in JSON: `{"look":true}`, `{"act":"press","part":12}`,
 `{"act":"write","part":{"name":"Name"},"text":"Saw"}`, `{"act":"choose","part":7,"option":"Machine"}`,
 `{"act":"menu","path":["File","Save"]}`. The other acts are `set` (say how a control shall be, such as `"to":"on"`),

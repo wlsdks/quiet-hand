@@ -698,7 +698,7 @@ fn list(allowed: &[String]) -> Value {
 pub fn open_apps() -> String {
     let mut lines: Vec<String> = running_in_sight()
         .into_iter()
-        .filter(|app| !super::allowed::never(&app.bundle_id))
+        .filter(|app| !quiet_hand::never(&app.bundle_id))
         .map(|app| format!("{}  ({})", app.name, app.bundle_id))
         .collect();
     lines.sort();

@@ -5,21 +5,28 @@
 //! press go to that app alone. Then it looks again, because an app that answers
 //! "done" has often done nothing.
 
+#![cfg_attr(
+    not(all(target_os = "macos", feature = "hand")),
+    allow(dead_code, reason = "the hand is what uses the rest")
+)]
+
 mod difference;
 mod model;
+mod never;
 mod text;
 mod way;
 
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", feature = "hand"))]
 mod macos;
 
 pub use difference::{Change, difference};
 pub use model::{Act, Asked, Key, Look, Outcome, Part, Refusal, Report, Target};
+pub use never::never;
 pub use text::{as_text, change_as_text, report_as_text};
 pub use way::{Keep, Mark, Proof, Step, Stop, Way};
 
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", feature = "hand"))]
 pub use macos::{
     App, Doing, Ended, Hand, Marks, Permission, Pictured, Went, draw_marks, installed, open,
-    permission, picture, pictured, running, running_in_sight, wake,
+    permission, permission_at_all, picture, pictured, running, running_in_sight, wake,
 };
