@@ -156,6 +156,7 @@ mod tests {
             pid: 1,
             name: name.into(),
             bundle_id: bundle_id.into(),
+            path: format!("/Applications/{name}.app").into(),
         }
     }
     fn allowed(names: &[&str]) -> Allowed {

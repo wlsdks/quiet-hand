@@ -16,6 +16,24 @@ const NEVER: &[&str] = &[
     "net.kovidgoyal.kitty",
     "org.alacritty",
     "co.zeit.hyper",
+    "com.termius",
+    // What runs scripts at the press of a key.
+    "com.raycast.",
+    "com.runningwithcrayons.alfred",
+    "com.hegenberg.bettertouchtool",
+    "com.stairways.keyboardmaestro",
+    "org.hammerspoon.",
+    // A whole other computer or phone, with terminals and secrets of its own.
+    "com.apple.screencontinuity",
+    "com.apple.screensharing",
+    "com.microsoft.rdc",
+    "com.parallels.",
+    "com.philandro.anydesk",
+    "com.realvnc.",
+    "com.teamviewer.",
+    "com.utmapp.",
+    "com.vmware.",
+    "org.virtualbox.",
     // Editors have a terminal of their own.
     "com.microsoft.vscode",
     "com.vscodium",
@@ -23,10 +41,12 @@ const NEVER: &[&str] = &[
     "com.jetbrains.",
     "com.google.android.studio",
     "dev.zed.",
+    "com.sublimetext.",
     "com.stablyai.orca",
     // Settings and secrets.
     "com.apple.systempreferences",
     "com.apple.keychainaccess",
+    "com.apple.diskutility",
     "com.apple.passwords",
     "com.apple.securityagent",
     "com.apple.localauthentication",
@@ -44,6 +64,10 @@ const NEVER: &[&str] = &[
     "com.todesktop.230313mzl4w4u92",
     "com.exafunction.windsurf",
     "com.google.antigravity",
+    "com.apple.campo",
+    "com.apple.siri",
+    "com.electron.ollama",
+    "com.nousresearch.",
 ];
 
 /// Whether this app stays shut, whatever the person or a model asks for. A program that

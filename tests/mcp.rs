@@ -9,6 +9,7 @@ use std::{
     io::{BufRead, BufReader, Write},
     path::PathBuf,
     process::{Child, ChildStdin, ChildStdout, Command, Stdio},
+    sync::{Arc, Mutex, MutexGuard, PoisonError, atomic::Ordering},
     thread::sleep,
     time::{Duration, Instant},
 };
@@ -23,7 +24,13 @@ impl Drop for Room {
     }
 }
 
-struct App(Child);
+/// Each test opens the same sample app, and two of them could not be told apart.
+static ONE_APP: Mutex<()> = Mutex::new(());
+
+struct App(
+    Child,
+    #[allow(dead_code, reason = "held")] MutexGuard<'static, ()>,
+);
 
 impl Drop for App {
     fn drop(&mut self) {
@@ -49,6 +56,7 @@ impl Room {
         fs::write(self.0.join("page.html"), page).unwrap();
         let _ = fs::remove_file(self.0.join("state.json"));
         let electron = "electron/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron";
+        let alone = ONE_APP.lock().unwrap_or_else(PoisonError::into_inner);
         let app = Command::new(fixtures.join(electron))
             .arg(fixtures.join("electron"))
             .arg(format!(
@@ -60,7 +68,7 @@ impl Room {
             .stderr(Stdio::null())
             .spawn()
             .expect("run fixtures/build.sh first");
-        App(app)
+        App(app, alone)
     }
 
     fn saved(&self) -> Vec<String> {
@@ -274,6 +282,44 @@ fn the_person_sees_where_the_hand_works() {
     hand.wait_for("Remove all");
     hand.call("press", json!({"part": "Add"})).unwrap();
     assert_eq!(marks(), "");
+}
+
+/// Closed doors of an app that is allowed: the services of other apps, a part of an app that
+/// was opened anew since, and any act after the person has called it off.
+#[test]
+#[ignore = "needs a Mac's accessibility permission and the built samples"]
+fn what_an_allowed_app_does_not_open() {
+    let room = Room::new("doors");
+    let app = room.app(&[]);
+    let mut hand = Server::start(&room, &["com.github.Electron"]);
+    hand.wait_for("Remove all");
+    let refused = hand.call("menu", json!({"path": ["Electron", "Services", "x"]}));
+    assert!(refused.unwrap_err().contains("other apps"));
+
+    let shown = hand.call("look", json!({})).unwrap();
+    let line = shown.lines().find(|l| l.contains("\"Save\"")).unwrap();
+    let number: u32 = line.split_whitespace().next().unwrap().parse().unwrap();
+    drop(app);
+    sleep(Duration::from_secs(1));
+    let app = room.app(&[]);
+    hand.wait_for("Remove all");
+    let refused = hand.call("press", json!({"part": number}));
+    assert!(refused.unwrap_err().contains("no such part"));
+
+    let mut hand = quiet_hand::Hand::on(app.0.id().cast_signed()).unwrap();
+    let halt = Arc::clone(&hand.halt);
+    // While it still looks for the first time.
+    std::thread::spawn(move || {
+        sleep(Duration::from_millis(2));
+        halt.store(true, Ordering::Relaxed);
+    });
+    let save = quiet_hand::Target::Named {
+        name: "Save".into(),
+        role: None,
+    };
+    let act = quiet_hand::Act::Press { part: save };
+    assert_eq!(hand.act(&act).err(), Some(quiet_hand::Refusal::CalledOff));
+    assert!(!room.0.join("state.json").exists() || room.saved().is_empty());
 }
 
 /// No permission is needed for this: nothing is reached.

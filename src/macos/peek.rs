@@ -6,7 +6,7 @@
 use std::sync::atomic::{AtomicI32, Ordering};
 
 use objc2_core_foundation::{CFArray, CFDictionary, CFNumber, CFRetained, CFString, CFType};
-use objc2_core_graphics::{CGDisplayBounds, CGGetActiveDisplayList};
+use objc2_core_graphics::{CGDisplayBounds, CGEvent, CGGetActiveDisplayList};
 use objc2_core_graphics::{CGMainDisplayID, CGWindowListCopyWindowInfo, CGWindowListOption};
 
 use super::ax::{self, Element};
@@ -196,6 +196,12 @@ pub fn windows() -> Vec<Window> {
         }
     }
     found
+}
+
+pub fn is_under_the_pointer(pid: i32) -> bool {
+    let at = CGEvent::location(CGEvent::new(None).as_deref());
+    let there = windows().into_iter().find(|w| w.frame.holds((at.x, at.y)));
+    there.is_some_and(|w| w.owner == pid)
 }
 
 fn frame_of(window: &CFDictionary<CFString, CFType>) -> Option<Frame> {

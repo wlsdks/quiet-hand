@@ -313,6 +313,9 @@ impl Hand {
 }
 
 fn refused(step: usize, refusal: &Refusal) -> Stop {
+    if *refusal == Refusal::CalledOff {
+        return Stop::Halted { step };
+    }
     Stop::Refused {
         step,
         told: refusal.to_string(),

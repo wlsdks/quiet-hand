@@ -17,6 +17,8 @@ pub struct App {
     pub name: String,
     /// What macOS knows it by. A name can be taken by any app.
     pub bundle_id: String,
+    /// Where it lies. Two copies of one app have the same identifier.
+    pub path: PathBuf,
 }
 
 /// The apps that have a window somewhere, read from the windows: the system's own list
@@ -40,6 +42,7 @@ fn apps(mut pids: Vec<i32>) -> Vec<App> {
                 pid,
                 name: app.localizedName()?.to_string(),
                 bundle_id: app.bundleIdentifier()?.to_string(),
+                path: app.bundleURL()?.path()?.to_string().into(),
             })
         })
         .collect()

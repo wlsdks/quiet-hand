@@ -137,6 +137,7 @@ impl Hand {
             Err(Refusal::NoSuchOption { switched_off, .. }) => !switched_off.is_empty(),
             _ => false,
         };
+        self.stays_here(path)?;
         // A command of a menu can be on and still do nothing while the app is not
         // the active one. Only to read the entries it need not be woken.
         let result = if path.is_empty() {
@@ -331,22 +332,33 @@ impl Hand {
         }))
     }
 
+    /// Refuses a way into the menu of services, which starts other apps, a terminal among
+    /// them. In whatever language, it is what opens further inside the app's own menu.
+    fn stays_here(&self, path: &[String]) -> Result<(), Refusal> {
+        if path.len() < 2 {
+            return Ok(());
+        }
+        let bar = ax::value(&self.app, "AXMenuBar").ok();
+        let bar = bar.and_then(|bar| ax::element(&bar));
+        // The first is the system's, the second the app's own.
+        let own = bar.and_then(|bar| children(&bar).into_iter().nth(1));
+        let inner = own.iter().flat_map(children).flat_map(|m| children(&m));
+        let services: Vec<String> = inner
+            .filter(|entry| !children(entry).is_empty())
+            .map(|entry| title(&entry))
+            .collect();
+        if path.iter().any(|n| services.contains(n)) {
+            return Err(Refusal::LeadsElsewhere);
+        }
+        Ok(())
+    }
+
     pub(super) fn menu(&mut self, path: &[String]) -> Result<(), Refusal> {
         let bar = ax::value(&self.app, "AXMenuBar").map_err(ax::refusal)?;
         let mut here = ax::element(&bar).ok_or(Refusal::NoSuchPart)?;
+        self.stays_here(path)?;
         let mut title_in_bar = None;
         for (step, name) in path.iter().enumerate() {
-            let children = |e: &Element| {
-                ax::value(e, "AXChildren")
-                    .map(|c| ax::elements(&c))
-                    .unwrap_or_default()
-            };
-            let title = |e: &Element| {
-                ax::value(e, "AXTitle")
-                    .ok()
-                    .and_then(|t| ax::text(&t))
-                    .unwrap_or_default()
-            };
             let mut entries = children(&here);
             if step == 0 {
                 // The system's own menu.
@@ -405,6 +417,19 @@ impl Hand {
             sent(ax::perform(&here, "AXPress", PRESS_ANSWER_WITHIN))
         })
     }
+}
+
+fn children(element: &Element) -> Vec<Element> {
+    ax::value(element, "AXChildren")
+        .map(|c| ax::elements(&c))
+        .unwrap_or_default()
+}
+
+fn title(element: &Element) -> String {
+    ax::value(element, "AXTitle")
+        .ok()
+        .and_then(|t| ax::text(&t))
+        .unwrap_or_default()
 }
 
 /// What has come up, apart what a page draws and what the system does.
