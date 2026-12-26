@@ -272,6 +272,11 @@ impl Hand {
         }
     }
 
+    /// What the app showed when the last act was over, if it answered.
+    pub fn shown(&self) -> Option<&Look> {
+        self.after.as_ref()
+    }
+
     /// To be called when no act follows for a while: windows go back to their place, and
     /// the app learns that it is not the active one.
     pub fn rest(&mut self) {
