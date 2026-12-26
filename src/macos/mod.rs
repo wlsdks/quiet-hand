@@ -1,9 +1,14 @@
 mod ax;
 mod hand;
+mod keys;
+mod menus;
+mod picture;
+mod words;
 
 use serde::Serialize;
 
 pub use hand::Hand;
+pub use picture::picture;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]

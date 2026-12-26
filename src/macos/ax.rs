@@ -3,12 +3,15 @@
 use std::ptr::{NonNull, null};
 
 use objc2_application_services::{
-    AXCopyMultipleAttributeOptions, AXError, AXIsProcessTrustedWithOptions, AXUIElement,
+    AXCopyMultipleAttributeOptions, AXError, AXIsProcessTrustedWithOptions, AXUIElement, AXValue,
+    AXValueType,
 };
 use objc2_core_foundation::{
-    CFArray, CFAttributedString, CFBoolean, CFDictionary, CFNumber, CFRetained, CFString, CFType,
-    CFURL, Type,
+    CFArray, CFAttributedString, CFBoolean, CFDictionary, CFNumber, CFRange, CFRetained, CFString,
+    CFType, CFURL, Type,
 };
+
+use objc2_core_graphics::{CGWindowListCopyWindowInfo, CGWindowListOption};
 
 use crate::Refusal;
 
@@ -26,6 +29,26 @@ pub fn refusal(error: AXError) -> Refusal {
 
 pub fn app(pid: i32) -> Element {
     unsafe { AXUIElement::new_application(pid) }
+}
+
+/// The app the person is in: of those with a window, the one that says it is in
+/// front. The list of windows is asked for its owners only, not their titles.
+pub fn in_front_now() -> Option<Element> {
+    let windows = CGWindowListCopyWindowInfo(CGWindowListOption::OptionOnScreenOnly, 0)?;
+    let windows: CFRetained<CFArray<CFDictionary<CFString, CFType>>> =
+        unsafe { CFRetained::cast_unchecked(windows) };
+    let owner = CFString::from_static_str("kCGWindowOwnerPID");
+    let mut asked = Vec::new();
+    windows.iter().find_map(|window| {
+        let pid = window.get(&owner)?.downcast_ref::<CFNumber>()?.as_i32()?;
+        if asked.contains(&pid) {
+            return None;
+        }
+        asked.push(pid);
+        let app = app(pid);
+        let front = value(&app, "AXFrontmost").ok().and_then(|v| flag(&v));
+        (front == Some(true)).then_some(app)
+    })
 }
 
 /// The longest wait for one answer, for every part this process asks.
@@ -85,6 +108,32 @@ pub fn set(element: &AXUIElement, name: &'static str, value: &CFType) -> Result<
     }
 }
 
+/// Marks a stretch of a text; one without length is the caret.
+pub fn mark(element: &AXUIElement, at: isize, length: isize) -> Result<(), AXError> {
+    let range = CFRange {
+        location: at,
+        length,
+    };
+    let made = unsafe { AXValue::new(AXValueType::CFRange, NonNull::from(&range).cast()) };
+    let made = made.ok_or(AXError::Failure)?;
+    set(element, "AXSelectedTextRange", &made)
+}
+
+/// Selects a row as a click does: the list gets the focus too, for many
+/// commands ask which list has it.
+pub fn select(row: &AXUIElement) -> Result<(), AXError> {
+    set_true(row, "AXSelected")?;
+    let mut here = around(row);
+    while let Some((outer, role)) = here {
+        if matches!(role.as_str(), "Table" | "Outline" | "List") {
+            let _ = set_true(&outer, "AXFocused");
+            break;
+        }
+        here = around(&outer).filter(|(_, role)| role != "Window");
+    }
+    Ok(())
+}
+
 pub fn set_true(element: &AXUIElement, name: &'static str) -> Result<(), AXError> {
     set(element, name, CFBoolean::new(true))
 }
@@ -101,6 +150,35 @@ pub fn actions(element: &AXUIElement) -> Vec<String> {
     let mut out: *const CFArray = null();
     let error = unsafe { element.copy_action_names(NonNull::from(&mut out)) };
     strings(error, out)
+}
+
+pub fn role(element: &AXUIElement) -> String {
+    let role = value(element, "AXRole").ok().and_then(|r| text(&r));
+    let role = role.unwrap_or_default();
+    role.strip_prefix("AX").unwrap_or(&role).to_owned()
+}
+
+/// What the part lies in, and the role of that.
+pub fn around(element: &AXUIElement) -> Option<(Element, String)> {
+    let outer = self::element(&*value(element, "AXParent").ok()?)?;
+    let role = role(&outer);
+    Some((outer, role))
+}
+
+/// The words of an action the app made up itself. The system hands it over as
+/// `Name:Delete`, a line for its target and one for its selector.
+pub fn spoken(action: &str) -> Option<&str> {
+    action.strip_prefix("Name:")?.lines().next()
+}
+
+pub fn offered(actions: &[String]) -> Vec<String> {
+    let mut offered: Vec<String> = Vec::new();
+    for name in actions.iter().filter_map(|a| spoken(a)) {
+        if !name.is_empty() && !offered.iter().any(|o| o == name) {
+            offered.push(name.to_owned());
+        }
+    }
+    offered
 }
 
 /// Whether the part has this attribute, with or without a value.

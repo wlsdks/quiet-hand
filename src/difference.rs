@@ -96,10 +96,7 @@ mod tests {
             name: name.into(),
             value: value.map(Into::into),
             enabled: true,
-            focused: false,
-            selected: false,
-            pressable: false,
-            secret: false,
+            ..Part::default()
         }
     }
     fn look(parts: Vec<Part>) -> Look {

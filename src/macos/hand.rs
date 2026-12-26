@@ -5,25 +5,28 @@ use std::{
 };
 
 use objc2_application_services::AXError;
-use objc2_core_foundation::CFString;
 
-use super::ax::{self, Element, Names};
-use crate::{Act, Look, Outcome, Part, Refusal, Report, Target, difference};
+use super::{
+    ax::{self, Element, Names},
+    keys, words,
+};
+use crate::{Act, Key, Look, Outcome, Part, Refusal, Report, Target, difference};
 
 const MOST_PARTS: usize = 5_000;
 const LONGEST_LOOK: Duration = Duration::from_secs(5);
 const ANSWER_WITHIN: f32 = 1.0;
-const PRESS_ANSWER_WITHIN: f32 = 0.25;
+pub(super) const PRESS_ANSWER_WITHIN: f32 = 0.25;
 /// A press that changes nothing for this long has changed nothing.
-const QUIET_FOR: Duration = Duration::from_millis(500);
+pub(super) const QUIET_FOR: Duration = Duration::from_millis(500);
 const LONGEST_WAIT: Duration = Duration::from_secs(3);
 /// A busy app takes over a second to open a menu.
-const MENU_OPENS_WITHIN: Duration = Duration::from_millis(1_500);
+pub(super) const MENU_OPENS_WITHIN: Duration = Duration::from_millis(1_500);
 /// How long the app has to show the same before it counts as settled.
 const SETTLED_FOR: Duration = Duration::from_millis(100);
 /// Chromium takes about two seconds to become ready.
 const LONGEST_START: Duration = Duration::from_secs(4);
-const BETWEEN_LOOKS: Duration = Duration::from_millis(25);
+const LONGEST_BARE: Duration = Duration::from_secs(2);
+pub(super) const BETWEEN_LOOKS: Duration = Duration::from_millis(25);
 
 const ROLE: usize = 0;
 const SUBROLE: usize = 1;
@@ -50,18 +53,34 @@ const ASKED: [&str; 11] = [
     "AXChildren",
 ];
 
+/// How far out from a text the thing to press may lie.
+const MOST_STEPS_OUT: usize = 6;
+/// How far behind its label a control may stand.
+const MOST_PARTS_TO_CONTROL: usize = 6;
+
 /// A hand on one running app.
 pub struct Hand {
-    app: Element,
+    pub(super) app: Element,
+    pid: i32,
     asked: Names,
     numbers: HashMap<Element, u32>,
     next: u32,
     /// The parts of the last look, by number.
-    parts: HashMap<u32, Element>,
+    pub(super) parts: HashMap<u32, Element>,
     /// The app draws with Chromium and may still be getting ready.
     starting: bool,
+    /// Windows that have been given their time to show something.
+    waited_for: HashSet<u32>,
+    /// Whose front it was when the act began.
+    pub(super) persons_app: Option<Element>,
+    pub(super) came_forward: bool,
+    pub(super) borrowing: bool,
     /// Refuse to act while the person has the app in front.
     pub leave_front_app_alone: bool,
+    /// Some apps switch their commands off unless they are in front. With this
+    /// the app may be in front for a moment, while nobody touches the mouse or
+    /// the keyboard, and only for a command that is switched off otherwise.
+    pub may_borrow_the_front: bool,
 }
 
 impl Hand {
@@ -78,12 +97,18 @@ impl Hand {
         }
         Ok(Self {
             app,
+            pid,
             asked: Names::new(&ASKED),
             numbers: HashMap::new(),
             next: 1,
             parts: HashMap::new(),
             starting,
+            waited_for: HashSet::new(),
+            persons_app: None,
+            came_forward: false,
+            borrowing: false,
             leave_front_app_alone: true,
+            may_borrow_the_front: false,
         })
     }
 
@@ -111,10 +136,36 @@ impl Hand {
                 sleep(BETWEEN_LOOKS);
             }
         }
-        self.walk()
+        // WebKit hands its page over about a second after the first question;
+        // until then the window shows its three buttons only.
+        let mut look = self.walk()?;
+        while let Some(bare) = bare_windows(&look)
+            .into_iter()
+            .find(|w| !self.waited_for.contains(w))
+        {
+            if started.elapsed() > LONGEST_BARE {
+                self.waited_for.insert(bare);
+            } else {
+                sleep(BETWEEN_LOOKS);
+                look = self.walk()?;
+            }
+        }
+        Ok(look)
+    }
+
+    pub(super) fn give_the_front_back(&mut self) {
+        if let Some(theirs) = &self.persons_app
+            && self.in_front()
+        {
+            self.came_forward = true;
+            let _ = ax::set_true(theirs, "AXFrontmost");
+        }
     }
 
     fn walk(&mut self) -> Result<Look, Refusal> {
+        if !self.borrowing {
+            self.give_the_front_back();
+        }
         let started = Instant::now();
         let mut look = Look::default();
         let mut waiting: Vec<(Element, u16)> =
@@ -163,23 +214,49 @@ impl Hand {
         if self.leave_front_app_alone && self.in_front() {
             return Err(Refusal::InFront);
         }
+        // Some apps bring themselves forward when they open a dialog. Nobody
+        // can keep them from it, but the person gets the front back at once.
+        self.persons_app = ax::in_front_now().filter(|front| *front != self.app);
+        self.came_forward = false;
         let before = self.look()?;
         match act {
             Act::Press { part } => {
-                let (part, element) = self.find(&before, part)?;
+                let (part, element) = self.find(&before, part, can_be_pressed)?;
                 self.press(&part, &element)?;
             }
             Act::Write { part, text } => {
-                let (part, element) = self.find(&before, part)?;
-                write(&part, &element, text)?;
+                let (part, element) = self.find(&before, part, words::takes_text)?;
+                words::write(&part, &element, text)?;
             }
+            Act::Set { part, to } => {
+                let (part, element) = self.find_control(&before, part)?;
+                self.set(&before, &part, &element, to)?;
+            }
+            Act::Mark { part, text } => {
+                let (part, element) = self.find(&before, part, words::takes_text)?;
+                words::mark(&part, &element, text)?;
+            }
+            Act::Append { part, text } => {
+                let (part, element) = self.find(&before, part, words::takes_text)?;
+                words::append(&part, &element, text)?;
+            }
+            Act::MenuOf { part, path } => {
+                let (_, element) = self.find(&before, part, |_| true)?;
+                self.menu_of(&before, &element, path)?;
+            }
+            Act::Offer { part, name } => {
+                let (_, element) = self.find(&before, part, |p| p.offers.contains(name))?;
+                self.offer(&element, name)?;
+            }
+            Act::Key { key } => self.key(*key)?,
             Act::Choose { part, option } => {
-                let (part, element) = self.find(&before, part)?;
+                let (part, element) = self.find(&before, part, |p| p.pressable)?;
                 self.choose(&before, &part, &element, option)?;
             }
             Act::Menu { path } => self.menu(path)?,
         }
         let mut report = self.settle(&before);
+        report.came_forward = self.came_forward;
         report.took_ms = started.elapsed().as_millis() as u64;
         Ok(report)
     }
@@ -238,20 +315,22 @@ impl Hand {
             .or_else(|| text(PLACEHOLDER))
             .or_else(|| text(HELP))
             .unwrap_or_default();
+        let actions = ax::actions(element);
         let pressable = !matches!(role.as_str(), "StaticText" | "ScrollBar" | "ValueIndicator")
-            && ax::actions(element)
-                .iter()
-                .any(|a| a == "AXPress" || a == "AXPick");
+            && actions.iter().any(|a| a == "AXPress" || a == "AXPick");
         let part = Part {
             id,
             depth,
             value: value.map(|v| if is_a_switch(&role) { on_or_off(&v) } else { v }),
-            role,
             name,
             enabled: flag(ENABLED).unwrap_or(true),
-            focused: flag(FOCUSED).unwrap_or(false),
+            // Every cell of a native list says it has the focus.
+            focused: flag(FOCUSED).unwrap_or(false) && !matches!(role.as_str(), "Cell" | "Row"),
             selected: flag(SELECTED).unwrap_or(false),
             pressable,
+            selectable: is_a_row(&role) && ax::settable(element, "AXSelected"),
+            offers: ax::offered(&actions),
+            role,
             secret,
         };
         Ok((
@@ -262,15 +341,34 @@ impl Hand {
         ))
     }
 
-    fn find(&self, look: &Look, target: &Target) -> Result<(Part, Element), Refusal> {
-        let found: Vec<&Part> = match target {
+    /// Of several parts with one name, the only one that can do it is meant.
+    fn find(
+        &self,
+        look: &Look,
+        target: &Target,
+        can: impl Fn(&Part) -> bool,
+    ) -> Result<(Part, Element), Refusal> {
+        let mut found: Vec<&Part> = match target {
             Target::Id(id) => look.parts.iter().filter(|p| p.id == *id).collect(),
-            Target::Named { name, role } => look
-                .parts
-                .iter()
-                .filter(|p| p.name == *name && role.as_ref().is_none_or(|r| p.role == *r))
-                .collect(),
+            Target::Named { name, role } => {
+                let called = |by: fn(&Part) -> Option<&str>| -> Vec<&Part> {
+                    look.parts
+                        .iter()
+                        .filter(|p| by(p) == Some(name))
+                        .filter(|p| role.as_ref().is_none_or(|r| p.role == *r))
+                        .collect()
+                };
+                let named = called(|p| Some(&p.name));
+                if named.is_empty() {
+                    called(|p| p.value.as_deref().filter(|_| p.role == "StaticText"))
+                } else {
+                    named
+                }
+            }
         };
+        if found.len() > 1 && found.iter().filter(|p| can(p)).count() == 1 {
+            found.retain(|p| can(p));
+        }
         match found[..] {
             [] => Err(Refusal::NoSuchPart),
             [part] => {
@@ -287,113 +385,123 @@ impl Hand {
         }
     }
 
-    fn press(&mut self, part: &Part, element: &Element) -> Result<(), Refusal> {
-        let actions = ax::actions(element);
-        if actions.iter().any(|a| a == "AXScrollToVisible") {
-            let _ = ax::perform(element, "AXScrollToVisible", ANSWER_WITHIN);
-        }
-        for action in ["AXPress", "AXPick", "AXConfirm"] {
-            if actions.iter().any(|a| a == action) {
-                sent(ax::perform(element, action, PRESS_ANSWER_WITHIN))?;
-                // The system lights the entry up, closes the menu and only
-                // then runs the command.
-                if part.role == "MenuItem" {
-                    self.wait_until_gone(part.id);
-                }
-                return Ok(());
+    /// A page often shows a label and beside it a control without a name. The
+    /// label then stands for the first control after it.
+    fn find_control(&self, look: &Look, target: &Target) -> Result<(Part, Element), Refusal> {
+        let can =
+            |p: &Part| words::takes_text(p) || is_a_switch(&p.role) || p.role == "PopUpButton";
+        let found = match self.find(look, target, can) {
+            Ok(found) => found,
+            Err(Refusal::Ambiguous { ids }) => {
+                // The label and the words in it: the last one is nearest.
+                let last = ids.last().copied().ok_or(Refusal::NoSuchPart)?;
+                self.find(look, &Target::Id(last), can)?
             }
+            Err(refusal) => return Err(refusal),
+        };
+        if can(&found.0) {
+            return Ok(found);
         }
-        // A row of a native list is not pressed but selected.
-        if matches!(part.role.as_str(), "Row" | "Cell") && ax::settable(element, "AXSelected") {
-            return ax::set_true(element, "AXSelected").map_err(ax::refusal);
+        let at = look.parts.iter().position(|p| p.id == found.0.id);
+        let after = look.parts.iter().skip(at.unwrap_or_default() + 1);
+        match after.take(MOST_PARTS_TO_CONTROL).find(|p| can(p)) {
+            Some(control) if control.name.is_empty() || control.name == found.0.name => {
+                self.find(look, &Target::Id(control.id), can)
+            }
+            _ => Err(Refusal::CannotWrite),
         }
-        Err(Refusal::CannotPress)
     }
 
-    /// A choice counts once the menu has closed and the button shows it: the
-    /// system applies it only after the closing has been drawn.
-    fn choose(
+    fn set(
         &mut self,
         before: &Look,
         part: &Part,
         element: &Element,
-        option: &str,
+        to: &str,
     ) -> Result<(), Refusal> {
-        let known: HashSet<u32> = before.parts.iter().map(|p| p.id).collect();
-        let (look, items) = self.open_menu(part, element, &known)?;
-        let picked = items.iter().find(|p| p.name == option);
-        let Some(item) = picked.filter(|p| p.enabled) else {
-            for menu in look
-                .parts
-                .iter()
-                .filter(|p| p.role == "Menu" && !known.contains(&p.id))
-            {
-                let _ = ax::perform(&self.parts[&menu.id], "AXCancel", PRESS_ANSWER_WITHIN);
-            }
-            self.wait_until_gone(items[0].id);
-            return Err(match picked {
-                Some(_) => Refusal::SwitchedOff,
-                None => Refusal::NoSuchOption {
-                    options: items.into_iter().map(|p| p.name).collect(),
-                },
-            });
-        };
-        let element_of_item = self.parts[&item.id].clone();
-        self.press(item, &element_of_item)?;
-        // A menu of commands, unlike a choice, shows no value of its own.
-        if part.value.is_none() {
+        if part.value.as_deref() == Some(to) {
             return Ok(());
         }
-        let started = Instant::now();
-        loop {
-            let now = ax::value(element, "AXValue")
-                .ok()
-                .and_then(|v| ax::text(&v))
-                .unwrap_or_default();
-            if now == option {
-                return Ok(());
+        if is_a_switch(&part.role) {
+            if !matches!(to, "on" | "off") {
+                return Err(Refusal::NoSuchOption {
+                    options: vec!["on".into(), "off".into()],
+                });
             }
-            if started.elapsed() > QUIET_FOR {
-                return Err(Refusal::NotTaken { now });
-            }
-            sleep(BETWEEN_LOOKS);
+            return self.press(part, element);
         }
+        if part.role == "PopUpButton" {
+            return self.choose(before, part, element, to);
+        }
+        words::write(part, element, to)
     }
 
-    /// The system sometimes answers "done" to the first press and opens
-    /// nothing. As no menu came, pressing once more repeats nothing.
-    fn open_menu(
-        &mut self,
-        part: &Part,
-        element: &Element,
-        known: &HashSet<u32>,
-    ) -> Result<(Look, Vec<Part>), Refusal> {
-        for _ in 0..2 {
-            self.press(part, element)?;
-            let started = Instant::now();
-            while started.elapsed() < MENU_OPENS_WITHIN {
-                let look = self.look()?;
-                // Chromium keeps entries without a name after the menu closed.
-                let items: Vec<Part> = look
-                    .parts
-                    .iter()
-                    .filter(|p| {
-                        p.role == "MenuItem" && !p.name.is_empty() && !known.contains(&p.id)
-                    })
-                    .cloned()
-                    .collect();
-                if !items.is_empty() {
-                    return Ok((look, items));
+    /// Presses the part, or what it lies in: a person clicks the words on a
+    /// button and the text in a row.
+    pub(super) fn press(&mut self, part: &Part, element: &Element) -> Result<(), Refusal> {
+        let mut here = element.clone();
+        for step in 0..=MOST_STEPS_OUT {
+            let actions = ax::actions(&here);
+            // A text in a web page says it can be pressed; what it lies in does it.
+            let only_text = step == 0 && part.role == "StaticText";
+            if !only_text {
+                if actions.iter().any(|a| a == "AXScrollToVisible") {
+                    let _ = ax::perform(&here, "AXScrollToVisible", ANSWER_WITHIN);
                 }
-                sleep(BETWEEN_LOOKS);
+                for action in ["AXPress", "AXPick", "AXConfirm"] {
+                    if actions.iter().any(|a| a == action) {
+                        sent(ax::perform(&here, action, PRESS_ANSWER_WITHIN))?;
+                        // The system lights the entry up, closes the menu and
+                        // only then runs the command.
+                        if part.role == "MenuItem" {
+                            self.wait_until_gone(part.id);
+                        }
+                        return Ok(());
+                    }
+                }
+                // A row of a native list is not pressed but selected.
+                if is_a_row(&ax::role(&here)) && ax::settable(&here, "AXSelected") {
+                    return ax::select(&here).map_err(ax::refusal);
+                }
+            }
+            match ax::around(&here) {
+                Some((outer, role)) if !is_a_frame(&role) => here = outer,
+                _ => break,
             }
         }
-        Err(Refusal::NoSuchOption {
-            options: Vec::new(),
-        })
+        // Nothing around it takes a press, so the text's own word counts.
+        if part.role == "StaticText" && ax::actions(element).iter().any(|a| a == "AXPress") {
+            return sent(ax::perform(element, "AXPress", PRESS_ANSWER_WITHIN));
+        }
+        Err(Refusal::CannotPress)
     }
 
-    fn wait_until_gone(&mut self, id: u32) {
+    fn offer(&self, element: &Element, name: &str) -> Result<(), Refusal> {
+        let actions = ax::actions(element);
+        let Some(action) = actions.iter().find(|a| ax::spoken(a) == Some(name)) else {
+            return Err(Refusal::NoSuchOption {
+                options: ax::offered(&actions),
+            });
+        };
+        sent(ax::perform(element, action, PRESS_ANSWER_WITHIN))
+    }
+
+    /// Enter in a native field has a call of its own; anything else is a key
+    /// that goes to this app and no other.
+    fn key(&self, key: Key) -> Result<(), Refusal> {
+        if key == Key::Enter
+            && let Some(field) = ax::value(&self.app, "AXFocusedUIElement")
+                .ok()
+                .and_then(|f| ax::element(&f))
+            && ax::actions(&field).iter().any(|a| a == "AXConfirm")
+            && ax::perform(&field, "AXConfirm", PRESS_ANSWER_WITHIN).is_ok()
+        {
+            return Ok(());
+        }
+        keys::press(self.pid, key)
+    }
+
+    pub(super) fn wait_until_gone(&mut self, id: u32) {
         let started = Instant::now();
         while started.elapsed() < MENU_OPENS_WITHIN
             && self
@@ -402,53 +510,6 @@ impl Hand {
         {
             sleep(BETWEEN_LOOKS);
         }
-    }
-
-    fn menu(&self, path: &[String]) -> Result<(), Refusal> {
-        let bar = ax::value(&self.app, "AXMenuBar").map_err(ax::refusal)?;
-        let mut here = ax::element(&bar).ok_or(Refusal::NoSuchPart)?;
-        for (step, name) in path.iter().enumerate() {
-            let children = |e: &Element| {
-                ax::value(e, "AXChildren")
-                    .map(|c| ax::elements(&c))
-                    .unwrap_or_default()
-            };
-            let title = |e: &Element| {
-                ax::value(e, "AXTitle")
-                    .ok()
-                    .and_then(|t| ax::text(&t))
-                    .unwrap_or_default()
-            };
-            let mut entries = children(&here);
-            if step == 0 {
-                // The system's own menu.
-                entries.drain(..entries.len().min(1));
-            } else {
-                entries = entries.iter().flat_map(children).collect();
-            }
-            here = match entries.iter().find(|e| title(e) == *name) {
-                Some(entry) => entry.clone(),
-                None => {
-                    let options = entries
-                        .iter()
-                        .map(title)
-                        .filter(|t| !t.is_empty())
-                        .collect();
-                    return Err(Refusal::NoSuchOption { options });
-                }
-            };
-        }
-        if path.len() < 2 {
-            return Err(Refusal::CannotPress);
-        }
-        if ax::value(&here, "AXEnabled")
-            .ok()
-            .and_then(|e| ax::flag(&e))
-            == Some(false)
-        {
-            return Err(Refusal::SwitchedOff);
-        }
-        sent(ax::perform(&here, "AXPress", PRESS_ANSWER_WITHIN))
     }
 
     /// Looks until the app has stopped changing.
@@ -469,7 +530,9 @@ impl Hand {
                 Some((look, since)) if difference(look, &now).is_empty() => *since,
                 _ => Instant::now(),
             };
-            if !change.is_empty() && since.elapsed() >= SETTLED_FOR {
+            // The old page has left and the new one is not there yet.
+            let between = change.new.is_empty() && change.gone.len() > 3 && waited < QUIET_FOR;
+            if !change.is_empty() && !between && since.elapsed() >= SETTLED_FOR {
                 return report(Outcome::Changed, change, false);
             }
             if change.is_empty() && waited > QUIET_FOR {
@@ -488,11 +551,12 @@ fn report(outcome: Outcome, change: crate::Change, still_changing: bool) -> Repo
         outcome,
         change,
         still_changing,
+        came_forward: false,
         took_ms: 0,
     }
 }
 
-fn sent(result: Result<(), AXError>) -> Result<(), Refusal> {
+pub(super) fn sent(result: Result<(), AXError>) -> Result<(), Refusal> {
     match result {
         // The app is busy with what the press opened. The next look tells.
         Ok(()) | Err(AXError::CannotComplete) => Ok(()),
@@ -500,34 +564,8 @@ fn sent(result: Result<(), AXError>) -> Result<(), Refusal> {
     }
 }
 
-fn write(part: &Part, element: &Element, text: &str) -> Result<(), Refusal> {
-    if part.secret {
-        return Err(Refusal::Secret);
-    }
-    if !matches!(
-        part.role.as_str(),
-        "TextField" | "TextArea" | "ComboBox" | "SearchField"
-    ) || !ax::settable(element, "AXValue")
-    {
-        return Err(Refusal::CannotWrite);
-    }
-    // A web page takes a text only into the field that has the focus.
-    let _ = ax::set_true(element, "AXFocused");
-    let started = Instant::now();
-    loop {
-        ax::set(element, "AXValue", &CFString::from_str(text)).map_err(ax::refusal)?;
-        let now = ax::value(element, "AXValue")
-            .ok()
-            .and_then(|v| ax::text(&v))
-            .unwrap_or_default();
-        if now == text {
-            return Ok(());
-        }
-        if started.elapsed() > QUIET_FOR {
-            return Err(Refusal::NotTaken { now });
-        }
-        sleep(BETWEEN_LOOKS);
-    }
+fn is_a_row(role: &str) -> bool {
+    matches!(role, "Row" | "Cell")
 }
 
 fn is_a_switch(role: &str) -> bool {
@@ -559,4 +597,41 @@ fn holds_a_value(role: &str) -> bool {
                 | "LevelIndicator"
                 | "DateTimeArea"
         )
+}
+
+/// Windows that show nothing but their own frame.
+fn bare_windows(look: &Look) -> Vec<u32> {
+    let mut bare = Vec::new();
+    for part in &look.parts {
+        if part.role == "Window" {
+            bare.push(part.id);
+        } else if !matches!(
+            part.role.as_str(),
+            "Button" | "Group" | "ScrollArea" | "SplitGroup"
+        ) {
+            bare.pop();
+        }
+    }
+    bare
+}
+
+/// Pressing a text must not press the page or the window it lies in.
+fn is_a_frame(role: &str) -> bool {
+    matches!(
+        role,
+        "Window"
+            | "WebArea"
+            | "Application"
+            | "Sheet"
+            | "Dialog"
+            | "Table"
+            | "Outline"
+            | "List"
+            | "TextArea"
+            | "TextField"
+    )
+}
+
+fn can_be_pressed(part: &Part) -> bool {
+    part.pressable || part.selectable
 }

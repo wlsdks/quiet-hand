@@ -2,9 +2,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::Change;
 
+/// What a text holds in the place of a picture or a drawn box.
+pub const NO_LETTER: char = '\u{fffc}';
+
 /// One part of the app's windows. `id` stays the same for as long as the part
 /// lives, also over several looks.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct Part {
     pub id: u32,
     pub depth: u16,
@@ -17,6 +20,12 @@ pub struct Part {
     pub focused: bool,
     pub selected: bool,
     pub pressable: bool,
+    /// A row of a list: pressing it selects it.
+    pub selectable: bool,
+    /// What the app itself offers for this part beside a press, such as
+    /// "Delete" on a row.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub offers: Vec<String>,
     /// A password field. Its value is never asked for.
     pub secret: bool,
 }
@@ -36,7 +45,8 @@ pub struct Look {
 pub enum Target {
     /// The number a look gave.
     Id(u32),
-    /// The one part with this name; two of the same name are refused.
+    /// The one part with this name, or the one text that reads so. Of several,
+    /// the only one that can do what is asked; otherwise it is refused.
     Named {
         name: String,
         #[serde(default)]
@@ -55,6 +65,38 @@ pub enum Act {
         part: Target,
         text: String,
     },
+    /// Says how a part shall be, not how to get there: a checkbox `on` or
+    /// `off`, a pop-up menu on an entry, a field with a text. A part that is
+    /// so already is left alone. The name of a label means the control after it.
+    Set {
+        part: Target,
+        to: String,
+    },
+    /// Marks a passage in a text, for a command that works on what is marked.
+    Mark {
+        part: Target,
+        text: String,
+    },
+    /// Puts text behind what a field already holds.
+    Append {
+        part: Target,
+        text: String,
+    },
+    /// The menu a right click opens. Without a path it tells the entries.
+    MenuOf {
+        part: Target,
+        #[serde(default)]
+        path: Vec<String>,
+    },
+    /// Something the part offers by name, see [`Part::offers`].
+    Offer {
+        part: Target,
+        name: String,
+    },
+    /// One key, for this app only. The person's keyboard is not touched.
+    Key {
+        key: Key,
+    },
     /// Picks an entry of a pop-up menu.
     Choose {
         part: Target,
@@ -64,6 +106,20 @@ pub enum Act {
     Menu {
         path: Vec<String>,
     },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Key {
+    Enter,
+    Escape,
+    Tab,
+    Space,
+    Delete,
+    Up,
+    Down,
+    Left,
+    Right,
 }
 
 /// What is known after an act. It never says that the app works.
@@ -84,6 +140,9 @@ pub struct Report {
     pub change: Change,
     /// The app was still changing when the wait ended.
     pub still_changing: bool,
+    /// The app brought itself to the front. The person's app was put back in
+    /// front at once, where the system let us.
+    pub came_forward: bool,
     pub took_ms: u64,
 }
 
@@ -106,6 +165,11 @@ pub enum Refusal {
     SwitchedOff,
     CannotPress,
     CannotWrite,
+    /// The text holds pictures or boxes that read as no letter. Writing it anew
+    /// would lose them.
+    WouldLose,
+    /// The part has no menu of its own.
+    NoMenu,
     /// The field holds something else than what was written.
     NotTaken {
         now: String,
@@ -128,6 +192,10 @@ impl std::fmt::Display for Refusal {
             Self::SwitchedOff => f.write_str("the app has switched this off"),
             Self::CannotPress => f.write_str("this part offers no way to press it"),
             Self::CannotWrite => f.write_str("this part takes no text"),
+            Self::WouldLose => f.write_str(
+                "the text holds boxes or pictures that cannot be read and would be lost; append instead",
+            ),
+            Self::NoMenu => f.write_str("this part has no menu of its own"),
             Self::NotTaken { now } => {
                 write!(f, "the field did not take the text; it holds {now:?}")
             }
