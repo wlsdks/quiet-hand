@@ -11,6 +11,7 @@ Versions are 0.0.x for now: any of them may change the interface.
 - A person who clicks on the app that is worked keeps it in front.
 - After the app was opened anew, a number of before means no part instead of another one.
 - A text with line breaks is never typed as keys: Return would send what is written so far in a chat.
+- A way kept in an app that was only just started knows which app it belongs to.
 - The menu of services is not used, since it starts other apps. More apps stay shut: remote computers, launchers, more AI apps.
 
 ## 0.0.1 (2026-12-27)

@@ -1,6 +1,10 @@
 //! The few accessibility calls the hand needs, with their errors named.
 
-use std::ptr::{NonNull, null};
+use std::{
+    ptr::{NonNull, null},
+    thread::sleep,
+    time::{Duration, Instant},
+};
 
 use objc2_app_kit::NSRunningApplication;
 use objc2_application_services::{
@@ -15,6 +19,8 @@ use objc2_core_foundation::{
 use objc2_core_graphics::{CGWindowListCopyWindowInfo, CGWindowListOption};
 
 use crate::Refusal;
+
+const KNOWN_WITHIN: Duration = Duration::from_secs(1);
 
 pub type Element = CFRetained<AXUIElement>;
 
@@ -56,9 +62,18 @@ pub fn in_front(pid: i32) -> bool {
     NSRunningApplication::runningApplicationWithProcessIdentifier(pid).is_some_and(|a| a.isActive())
 }
 
+/// macOS may not know an app yet that has only just been started.
 pub fn bundle_id(pid: i32) -> Option<String> {
-    let app = NSRunningApplication::runningApplicationWithProcessIdentifier(pid)?;
-    Some(app.bundleIdentifier()?.to_string())
+    let started = Instant::now();
+    loop {
+        if let Some(app) = NSRunningApplication::runningApplicationWithProcessIdentifier(pid) {
+            return Some(app.bundleIdentifier()?.to_string());
+        }
+        if started.elapsed() > KNOWN_WITHIN {
+            return None;
+        }
+        sleep(Duration::from_millis(25));
+    }
 }
 
 /// Whether the app takes itself for the active one.
