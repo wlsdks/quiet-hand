@@ -72,26 +72,27 @@ often the sample came to the front.
 
 ## Measured
 
-2026-12-26, macOS 27.3, Apple M5 Pro, the three samples side by side, three rounds.
+2026-12-26, macOS 27.3, Apple M5 Pro, the three samples side by side.
 
 | | Result |
 |---|---|
-| Tasks that reached their end, or were rightly refused | 102 of 102: SwiftUI 12, Tauri 11, Electron 11 in each round |
+| Tasks that reached their end, or were rightly refused | all, in every one of the last 6 rounds: 16 on each sample, and 3 menu commands on SwiftUI |
 | Sample in front, front app changed, pointer moved | 0, 0, 0 (the Tauri sample is built so that it can never be in front) |
 | One look | 45 parts: 4 ms; 3,617 parts: 184 ms (median of 20) |
 | One act with the look after it | mostly 0.2 to 0.4 s; a pop-up menu 0.3 to 0.7 s, once 2.2 s |
 
-The crate was built against these same tasks, so they show that they work, not how it does elsewhere. On three real apps
-it was not made for, with tasks and scoring fixed beforehand by somebody who had not seen it
-([trial](trials/2026-12-26-unseen-apps.md)):
+The crate was built against these same tasks, so they show that they work, not how it does elsewhere. That was tried on real apps
+it was not made for, with tasks and scoring fixed beforehand by somebody who had not seen it, always from behind:
 
-| New tasks done | quiet-hand | agent-desktop 1.4.1 | Cua Driver 0.86.0 |
+| New tasks done from behind | quiet-hand | Cua Driver 0.86.0 | agent-desktop 1.4.1 |
 |---|---|---|---|
-| From behind only | 39 of 45 (27 before the repairs) | 32 of 45 | 37 of 45 |
-| Front allowed | 29 of 30 | 30 of 30 | 30 of 30 |
-| Median time from behind, model cost of one run | 20 s, $0.11 | 37 s, $0.43 | 32 s, $0.19 |
+| NetNewsWire, Super Productivity, Kanri, DB Browser ([trial](trials/2026-12-26-second-unseen-apps.md)) | 45 of 48 | 14 of 16 | 9 of 16 |
+| FSNotes, Yaak, Actual, an earlier version ([trial](trials/2026-12-26-unseen-apps.md)) | 39 of 45 | 37 of 45 | 32 of 45 |
+| Median time, model cost of one run, first row | 19 s, $0.10 | 32 s, $0.19 | 59 s, $0.61 |
+| Said done and was not, first row | 0 | 0 | 0 |
 
-39 against 37 is no shown lead. On a copy of Ontology Atlas 18 of 20 tasks reached their end
+Against Cua Driver neither row shows a lead in tasks done; the lead is in time and cost. With the front allowed all three did 29
+or 30 of 30. On a copy of Ontology Atlas 20 of 20 tasks reached their end in each of three rounds
 ([trial](trials/2026-12-26-atlas.md)). Not tried yet: the permission limited to chosen apps, a person typing meanwhile.
 
 ## Limits

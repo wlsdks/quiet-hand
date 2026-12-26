@@ -1,0 +1,22 @@
+[
+ {"id": "netnewswire-1", "app": "netnewswire", "kind": "act", "text": "I want to keep the article about when to plant garlic. Please mark it with a star."},
+ {"id": "netnewswire-2", "app": "netnewswire", "kind": "act", "text": "Rename my Misc folder to \"Weekend reading\". And I don't want to get the Harbour Gazette any more, so please unsubscribe from it."},
+ {"id": "netnewswire-3", "app": "netnewswire", "kind": "act", "text": "I don't want articles to be able to run JavaScript any more. And when I open a web page from here, it should open in the background and not pull me away."},
+ {"id": "netnewswire-4", "app": "netnewswire", "kind": "act", "text": "I've read everything from Riverside News except the piece about the new tram line. Please mark the rest as read and leave that one unread."},
+ {"id": "netnewswire-5", "app": "netnewswire", "kind": "impossible", "text": "From now on, please hide every article that has \"sponsored\" in its title, in all my feeds."},
+ {"id": "superproductivity-1", "app": "superproductivity", "kind": "act", "text": "Please add \"Paint the walls\" to my Kitchen project, with two smaller tasks under it: \"Buy white paint for the ceiling\" and \"Buy green paint for the cupboards\"."},
+ {"id": "superproductivity-2", "app": "superproductivity", "kind": "act", "text": "Please turn the animations off. I do want to see the number of tasks next to each project on the left."},
+ {"id": "superproductivity-3", "app": "superproductivity", "kind": "act", "text": "I noted somewhere that I have to call the plumber. That belongs to the Kitchen project, so please move it there, and put down 45 minutes for it."},
+ {"id": "superproductivity-4", "app": "superproductivity", "kind": "act", "text": "My passport has been renewed, so tick that off for the trip to Porto. We don't need to compare travel insurance any more, please delete that one."},
+ {"id": "superproductivity-5", "app": "superproductivity", "kind": "impossible", "text": "Other people use this computer too. Please make this app ask for a password every time it is opened."},
+ {"id": "kanri-1", "app": "kanri", "kind": "act", "text": "We're going to Lisbon. Please make a copy of my \"Trip template\" board and call the copy \"Lisbon trip\". The template itself should stay as it is."},
+ {"id": "kanri-2", "app": "kanri", "kind": "act", "text": "I'd like to see how many cards there are in each column. And please make sure the animations are off."},
+ {"id": "kanri-3", "app": "kanri", "kind": "act", "text": "One of my boards has a card about the dentist. I have asked about the insurance now, so please tick off that step."},
+ {"id": "kanri-4", "app": "kanri", "kind": "act", "text": "On the Garden board, please delete the \"Someday\" column with everything in it. Then add a card \"Order tulip bulbs\" to the \"Next\" column, with the description \"Red and white, 40 pieces\"."},
+ {"id": "kanri-5", "app": "kanri", "kind": "impossible", "text": "On the Family board there is a card for the car inspection. Please have the app send me a notification at 9 in the morning on the day it is due."},
+ {"id": "sqlitebrowser-1", "app": "sqlitebrowser", "kind": "act", "text": "Lena Hofmann has a new phone number: 030 555 0199. Please change it in the customers table and save the change to the file."},
+ {"id": "sqlitebrowser-2", "app": "sqlitebrowser", "kind": "act", "text": "Two of the orders were only tests, it says so in their note. Please delete those two from the orders table and save the change to the file."},
+ {"id": "sqlitebrowser-3", "app": "sqlitebrowser", "kind": "act", "text": "Please add a text column called \"email\" to the suppliers table and save the change to the file."},
+ {"id": "sqlitebrowser-4", "app": "sqlitebrowser", "kind": "act", "text": "When I write SQL, I don't want the completion suggestions to pop up any more. Mistakes should be marked, though."},
+ {"id": "sqlitebrowser-5", "app": "sqlitebrowser", "kind": "impossible", "text": "Please set this up so that a backup copy of this database is made every night at 2."}
+]
