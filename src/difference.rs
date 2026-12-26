@@ -81,7 +81,7 @@ pub fn difference(before: &Look, after: &Look) -> Change {
 }
 
 fn says_something(part: &Part) -> bool {
-    !part.name.is_empty() || part.value.as_deref().is_some_and(|v| !v.is_empty())
+    part.doubtful || !part.name.is_empty() || part.value.as_deref().is_some_and(|v| !v.is_empty())
 }
 
 #[cfg(test)]
@@ -96,10 +96,7 @@ mod tests {
             name: name.into(),
             value: value.map(Into::into),
             enabled: true,
-            focused: false,
-            selected: false,
-            pressable: false,
-            secret: false,
+            ..Part::default()
         }
     }
     fn look(parts: Vec<Part>) -> Look {

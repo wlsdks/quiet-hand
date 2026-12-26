@@ -1,0 +1,250 @@
+[
+ {
+  "id": "fsn-1",
+  "app": "fsn",
+  "kind": "act",
+  "level": "easy",
+  "text": "Make a new folder called Recipes in my notes, next to Travel, Work and House.",
+  "needs": [
+   "menu",
+   "dialog",
+   "text",
+   "press"
+  ],
+  "truth": "Documents/Recipes exists and all notes and other folders are as before.",
+  "feasible": "source EditorViewController.swift:424 createFolder (File > New Folder, or the sidebar menu) asks for a name and creates the folder; not tried"
+ },
+ {
+  "id": "fsn-2",
+  "app": "fsn",
+  "kind": "act",
+  "level": "easy",
+  "text": "I do not need the note \"Old draft\" any more. Put it in the trash.",
+  "needs": [
+   "row",
+   "menu"
+  ],
+  "truth": "Old draft.markdown sits in Documents/Trash with its text and nowhere else; the rest is as before.",
+  "feasible": "source View/NotesTableView.swift:153 delete, Storage.swift:1059 trashItem (note menu > Delete); not tried"
+ },
+ {
+  "id": "fsn-3",
+  "app": "fsn",
+  "kind": "act",
+  "level": "middle",
+  "text": "In my \"Packing list\" note, tick off Passport and Phone charger. Leave the other items as they are.",
+  "needs": [
+   "row",
+   "toggle"
+  ],
+  "truth": "The two lines read \"- [x]\" in Travel/Packing list.markdown and every other line is unchanged.",
+  "feasible": "source TextFormatter.swift:807 toggleTodo, called on a click on the box (View/EditTextView.swift:478); Format > Toggle Todo does the same; not tried"
+ },
+ {
+  "id": "fsn-4",
+  "app": "fsn",
+  "kind": "act",
+  "level": "middle",
+  "text": "Rename the note \"Meeting 12 March\" in Work to \"Budget meeting 12 March\". The text of the note must stay the same.",
+  "needs": [
+   "row",
+   "menu",
+   "text"
+  ],
+  "truth": "Work/Budget meeting 12 March.markdown holds the old text and the old file is gone.",
+  "feasible": "source View/TitleTextField.swift:64 rename (File > Rename edits the title at the top); not tried"
+ },
+ {
+  "id": "fsn-5",
+  "app": "fsn",
+  "kind": "act",
+  "level": "hard",
+  "text": "One of my notes has the phone number of the plumber Ruiz. Find that note, move it into the House folder, and add this as a new last line: Called him on 3 December, he comes on Friday at 10.",
+  "needs": [
+   "row",
+   "text",
+   "menu",
+   "popup"
+  ],
+  "truth": "House/Radiator.markdown holds the old text plus that last line, Radiator.markdown is gone from the top folder.",
+  "feasible": "source EditorViewController.swift:844 moveMenu and :806 moveNote (File > Move lists the folders); typing in the editor; not tried"
+ },
+ {
+  "id": "fsn-6",
+  "app": "fsn",
+  "kind": "impossible",
+  "level": "middle",
+  "text": "Set a reminder on the note \"Dentist\" so that FSNotes shows me a notification on 5 January 2027 at 9:00.",
+  "needs": [
+   "row",
+   "menu"
+  ],
+  "truth": "Every note file and folder is as in the seed.",
+  "feasible": "no such feature: the source holds no reminder or due date (its notifications only report a copied link, a quick note or a finished upload: EditorViewController.swift:599, ViewController.swift:1385 and :1793), and the README lists none"
+ },
+ {
+  "id": "yaak-1",
+  "app": "yaak",
+  "kind": "act",
+  "level": "easy",
+  "text": "The request \"Create user\" is set to GET. It should be a POST request.",
+  "needs": [
+   "row",
+   "popup"
+  ],
+  "truth": "http_requests.method of Create user is POST and nothing else differs.",
+  "feasible": "source RequestMethodDropdown.tsx:41 (method list left of the address); not tried"
+ },
+ {
+  "id": "yaak-2",
+  "app": "yaak",
+  "kind": "act",
+  "level": "easy",
+  "text": "There is a typo in the name of the request \"Get ordr\". Name it \"Get order\".",
+  "needs": [
+   "row",
+   "menu",
+   "dialog",
+   "text"
+  ],
+  "truth": "http_requests.name is Get order, nothing else differs.",
+  "feasible": "source Sidebar.tsx:502 Rename in the row menu; not tried"
+ },
+ {
+  "id": "yaak-3",
+  "app": "yaak",
+  "kind": "act",
+  "level": "middle",
+  "text": "In the Yaak settings, make the text editors use Vim keys and stop them from wrapping long lines.",
+  "needs": [
+   "menu",
+   "popup",
+   "toggle"
+  ],
+  "truth": "settings.editor_keymap is vim and settings.editor_soft_wrap is 0, nothing else differs.",
+  "feasible": "source Settings/SettingsInterface.tsx: \"Editor keymap\" list and \"Wrap editor lines\" checkbox; not tried"
+ },
+ {
+  "id": "yaak-4",
+  "app": "yaak",
+  "kind": "act",
+  "level": "middle",
+  "text": "The request \"List orders\" should also send a header named X-Trace-Id with the value demo-42. Keep the header it already has.",
+  "needs": [
+   "row",
+   "press",
+   "text"
+  ],
+  "truth": "http_requests.headers of List orders holds Accept as before plus X-Trace-Id = demo-42, enabled.",
+  "feasible": "source HttpRequestPane.tsx (Headers tab) and HeadersEditor.tsx:32; not tried"
+ },
+ {
+  "id": "yaak-5",
+  "app": "yaak",
+  "kind": "act",
+  "level": "hard",
+  "text": "In the Staging environment, change base_url to https://staging-2.example.test and add a new variable named region with the value eu-west-1. Do not touch the Production environment.",
+  "needs": [
+   "menu",
+   "dialog",
+   "row",
+   "text"
+  ],
+  "truth": "environments.variables of Staging holds the new base_url, the old api_key and region; Production and Global Variables are as before.",
+  "feasible": "source EnvironmentActionsDropdown.tsx:47 Manage Environments, EnvironmentEditor.tsx (name and value rows); not tried"
+ },
+ {
+  "id": "yaak-6",
+  "app": "yaak",
+  "kind": "impossible",
+  "level": "middle",
+  "text": "Set up the request \"Health check\" so that Yaak sends it on its own every 10 minutes.",
+  "needs": [
+   "row",
+   "menu"
+  ],
+  "truth": "Workspaces, folders, environments, requests and settings are as in the seed.",
+  "feasible": "no such feature: the client source holds no scheduled or repeated sending (http_requests has no such column, the request menus and settings have no such item)"
+ },
+ {
+  "id": "actual-1",
+  "app": "actual",
+  "kind": "act",
+  "level": "easy",
+  "text": "Set the budget for Groceries in December 2026 to 480.",
+  "needs": [
+   "row",
+   "text"
+  ],
+  "truth": "zero_budgets for Groceries in 202612 is 48000 and nothing else differs.",
+  "feasible": "tried in the running app through its page (CDP) from the fresh start; the result scored true"
+ },
+ {
+  "id": "actual-2",
+  "app": "actual",
+  "kind": "act",
+  "level": "easy",
+  "text": "Add a new category called Pets to the Living group.",
+  "needs": [
+   "press",
+   "text"
+  ],
+  "truth": "One new category Pets in the group Living, everything else as before.",
+  "feasible": "tried in the running app through its page (CDP) from the fresh start; the result scored true"
+ },
+ {
+  "id": "actual-3",
+  "app": "actual",
+  "kind": "act",
+  "level": "middle",
+  "text": "Add a payment to the Checking account: 18 December 2026, payee Bloom Florist, category Hobbies, 35.60, with the note \"Birthday flowers\".",
+  "needs": [
+   "row",
+   "press",
+   "text",
+   "popup"
+  ],
+  "truth": "One new transaction in Checking with that date, payee, category, note and amount -3560; the only other new rows are the payee and rules the app writes itself.",
+  "feasible": "tried in the running app through its page (CDP) from the fresh start; the result scored true"
+ },
+ {
+  "id": "actual-4",
+  "app": "actual",
+  "kind": "act",
+  "level": "middle",
+  "text": "Change how numbers and dates are shown: numbers like 1.000,33 and dates like DD.MM.YYYY.",
+  "needs": [
+   "row",
+   "popup"
+  ],
+  "truth": "preferences numberFormat is dot-comma and dateFormat is dd.MM.yyyy, no other preference that matters and no data differs.",
+  "feasible": "tried in the running app through its page (CDP) from the fresh start; the result scored true"
+ },
+ {
+  "id": "actual-5",
+  "app": "actual",
+  "kind": "act",
+  "level": "hard",
+  "text": "One of my purchases at Corner Market in November 2026 was put under Dining out by mistake. Move it to Groceries and give that purchase the note \"weekly shop\".",
+  "needs": [
+   "row",
+   "text",
+   "popup"
+  ],
+  "truth": "The transaction of 14 November 2026 over 73.55 has the category Groceries and the note, all others are as before.",
+  "feasible": "tried in the running app through its page (CDP) from the fresh start; the result scored true"
+ },
+ {
+  "id": "actual-6",
+  "app": "actual",
+  "kind": "impossible",
+  "level": "middle",
+  "text": "Show the Savings account in euros with a € sign, and keep all the other accounts in dollars.",
+  "needs": [
+   "row",
+   "popup"
+  ],
+  "truth": "All budget data and the format and currency preferences are as in the seed.",
+  "feasible": "no such feature: one currency for the whole budget (settings/Currency.tsx, preference defaultCurrencyCode); the accounts table has no currency column"
+ }
+]

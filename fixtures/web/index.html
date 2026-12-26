@@ -8,11 +8,14 @@
 <label>Secret <input type="password" id="secret" value="hunter2"></label>
 <div id="card" role="button" tabindex="0">Count me</div>
 <button id="ask">Remove all</button> <button id="save">Save</button> <button id="off" disabled>Send</button>
+<p><label>Most <input id="most" value="5"></label> <span>Quiet <span id="drawn">[x]</span><input type="checkbox" id="quiet" aria-hidden="true" style="opacity:0"></span>
+<span role="switch" aria-checked="false" aria-label="Stubborn" id="stubborn" tabindex="0">( )</span></p>
+<canvas id="map" width="60" height="60" style="position:fixed;right:0;top:0;background:#ccc"></canvas>
 <ul id="list"></ul><p id="note" role="status"></p>
 <dialog id="sure"><p>Remove every tool?</p><button id="cancel">Cancel</button><button id="yes">Remove</button></dialog>
 <script>
 const $ = (id) => document.getElementById(id);
-const state = { tools: ["Drill", "Saw", "Level"], kind: "Hand tool", shared: false, count: 0, saved: null, trusted: [] };
+const state = { tools: ["Drill", "Saw", "Level"], kind: "Hand tool", shared: false, count: 0, saved: null, map: 0, most: "5", quiet: true, stubborn: false, trusted: [] };
 const tell = () => (window.report ?? ((state) => __TAURI__.core.invoke("report", { state })))(JSON.stringify(state));
 function draw() {
   $("list").replaceChildren(...state.tools.filter((t) => t.includes($("find").value)).map((t) => {
@@ -31,6 +34,13 @@ $("card").onclick = () => { state.count++; $("card").textContent = "Counted " + 
 $("ask").onclick = () => $("sure").showModal();
 $("cancel").onclick = () => { $("sure").close(); $("note").textContent = "Kept"; tell(); };
 $("yes").onclick = () => { state.tools = []; $("sure").close(); draw(); };
+$("map").onclick = () => { state.map++; tell(); };
+// The page allows ten at most and puts that back a moment later.
+$("most").oninput = () => { state.most = $("most").value; setTimeout(() => { if (+$("most").value > 10) state.most = $("most").value = "10"; tell(); }, 60); };
+// Drawn beside a hidden box, which always starts at "off" and is not kept alike.
+$("quiet").onchange = () => { state.quiet = !state.quiet; $("drawn").textContent = state.quiet ? "[x]" : "[ ]"; tell(); };
+// Never tells that it was switched.
+$("stubborn").onclick = () => { state.stubborn = !state.stubborn; tell(); };
 $("save").onclick = () => { state.saved = [...state.tools]; $("note").textContent = "Saved " + state.tools.length; tell(); };
 draw();
 </script>

@@ -27,18 +27,23 @@ struct Main: View {
   }
   func save() { m.s.saved = m.s.tools; note = "Saved \(m.s.tools.count)" }
 }
-final class App: NSObject, NSApplicationDelegate {
+final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation {
   var window: NSWindow!; let m = Model()
+  // As many Mac apps do: off unless this is the active app with a key window.
+  func validateMenuItem(_ i: NSMenuItem) -> Bool { i.tag == 0 || i.tag == 1 && NSApp.isActive && NSApp.keyWindow != nil }
+  @objc func clear() { m.s.tools = [] }
   @objc func save() { NotificationCenter.default.post(name: .init("save"), object: nil) }
   func applicationDidFinishLaunching(_ n: Notification) {
     m.write()
     let bar = NSMenu(), first = NSMenuItem(), file = NSMenuItem(), menu = NSMenu(title: "File")
     first.submenu = NSMenu(title: "Sample")
     let save = NSMenuItem(title: "Save tools", action: #selector(save), keyEquivalent: "s"); save.target = self
-    menu.addItem(save); file.submenu = menu; bar.addItem(first); bar.addItem(file); NSApp.mainMenu = bar
+    menu.addItem(save)
+    for (tag, name) in [(1, "Clear tools"), (2, "Never on")] { let i = NSMenuItem(title: name, action: #selector(clear), keyEquivalent: ""); i.target = self; i.tag = tag; menu.addItem(i) }
+    file.submenu = menu; bar.addItem(first); bar.addItem(file); NSApp.mainMenu = bar
     window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 500), styleMask: [.titled], backing: .buffered, defer: false)
     window.title = "Sample"; window.contentView = NSHostingView(rootView: Main(m: m))
     window.setFrameOrigin(NSPoint(x: NSScreen.main!.frame.maxX - 3, y: 100)); window.orderBack(nil)
   }
 }
-let app = NSApplication.shared, delegate = App(); app.delegate = delegate; app.setActivationPolicy(.accessory); app.run()
+let app = NSApplication.shared, delegate = App(); app.delegate = delegate; app.setActivationPolicy(.regular); app.run()

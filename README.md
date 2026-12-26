@@ -3,14 +3,27 @@
 Lets a program look at a Mac app and press it **from behind**. The person keeps the mouse, the keyboard and the
 front window.
 
-- **No pointer, no keys.** It sends no mouse or key event. It asks the app itself, through the public
-  accessibility calls of macOS.
-- **It looks again after every act.** An app often answers "done" and has done nothing. The answer is what the app
-  shows differently afterwards: `changed`, `nothing_changed` or `unknown`. It never says that something works.
+- **The pointer stays.** It asks the app itself, through the public accessibility calls of macOS. Where a part offers
+  no action, or a thing is only drawn (`press_at`, for a map or a canvas), a click is handed to that one window; the
+  pointer on the screen does not move. The few keys it can press (Enter, Escape, Tab, arrows and the like) go to that
+  app alone, not to what the person has in front.
+- **The front stays with the person.** Many apps switch commands off while they are behind. For the length of an act
+  the app is told that it is the active one, by events that reach that app alone; the person's app, the order of the
+  windows and the target of the keyboard stay as they are. If an app brings itself forward, for a dialog say, the
+  person's app is put back at once, and the answer says so (`came_forward`). A command that stays off all the same is
+  refused as `off_behind`: it needs the front. With `may_borrow_the_front` the app may be there for about half a
+  second, and only while nobody has touched the mouse or the keyboard for a second.
+- **It looks again after every act.** An app often answers "done" and has done nothing. The answer holds what the app
+  shows differently afterwards (`changed`, `nothing_changed`, `unknown`) and whether it is now as asked (`so`,
+  `not_so` with what it holds instead, or `unknown`). It never says that something works.
+- **It says when it does not know.** Some pages hide the real switch and draw another one, and the two disagree. Such
+  a part reads "unknown", `set` refuses it, and a picture shows its state.
 - **It refuses with a reason.** A part that is switched off, a name that two parts share, an entry a menu does not
   have (with the ones it has), an app the person is using right now.
+- **It does not write over what it cannot read.** A note with drawn boxes or pictures is not replaced as a whole.
 - **Passwords stay unread.** The value of a password field is never asked for, and nothing is written into one.
-- **Text of the app is data.** It is quoted and cut to 80 characters, so a label cannot pose as a line of its own.
+- **Text of the app is data.** It is quoted and cut (a label at 160 characters, a text
+  field at 2,000), so a label cannot pose as a line of its own.
 
 macOS only so far. Early: the interface will change.
 
@@ -34,7 +47,11 @@ println!("{:?}\n{}", report.outcome, change_as_text(&report.change));
 
 `quiet-hand <pid>` does the same line by line in JSON: `{"look":true}`, `{"act":"press","part":12}`,
 `{"act":"write","part":{"name":"Name"},"text":"Saw"}`, `{"act":"choose","part":7,"option":"Machine"}`,
-`{"act":"menu","path":["File","Save"]}`.
+`{"act":"menu","path":["File","Save"]}`. The other acts are `set` (say how a control shall be, such as `"to":"on"`),
+`append`, `mark`, `menu_of` (the menu of a right click), `offer`, `key` and `press_at` (a point of the window, counted
+from its upper left corner); `{"picture":"/path/file.png"}` writes a picture of the app's own window and tells its width
+and height in the same points. For pictures macOS needs the permission to record the screen.
+`--may-borrow-the-front` allows what is said above.
 
 ## Permission
 
@@ -55,22 +72,49 @@ often the sample came to the front.
 
 ## Measured
 
-2026-12-26, macOS 27.3, Apple M5 Pro, the three samples side by side, three rounds.
+2026-12-26, macOS 27.3, Apple M5 Pro, the three samples side by side.
 
 | | Result |
 |---|---|
-| Tasks that reached their end, or were rightly refused | 102 of 102: SwiftUI 12, Tauri 11, Electron 11 in each round |
+| Tasks that reached their end, or were rightly refused | all, in every one of the last 6 rounds: 16 on each sample, and 3 menu commands on SwiftUI |
 | Sample in front, front app changed, pointer moved | 0, 0, 0 (the Tauri sample is built so that it can never be in front) |
 | One look | 45 parts: 4 ms; 3,617 parts: 184 ms (median of 20) |
 | One act with the look after it | mostly 0.2 to 0.4 s; a pop-up menu 0.3 to 0.7 s, once 2.2 s |
 
-The crate was built against these same tasks, so they show that they work, not how it does on an app it has never
-seen. On a real one, a copy of Ontology Atlas, 18 of 20 tasks
-reached their end and one ended the page ([trial](trials/2026-12-26-atlas.md)). Not tried yet: other real apps, the
-permission limited to chosen apps, a person typing meanwhile.
+The crate was built against these same tasks, so they show that they work, not how it does elsewhere. That was tried on real apps
+it was not made for, with tasks and scoring fixed beforehand by somebody who had not seen it, always from behind:
 
-## What it cannot do
+| New tasks done from behind | quiet-hand | Cua Driver 0.86.0 | agent-desktop 1.4.1 |
+|---|---|---|---|
+| NetNewsWire, Super Productivity, Kanri, DB Browser ([trial](trials/2026-12-26-second-unseen-apps.md)) | 45 of 48 | 14 of 16 | 9 of 16 |
+| FSNotes, Yaak, Actual, an earlier version ([trial](trials/2026-12-26-unseen-apps.md)) | 39 of 45 | 37 of 45 | 32 of 45 |
+| Median time, model cost of one run, first row | 19 s, $0.10 | 32 s, $0.19 | 59 s, $0.61 |
+| Said done and was not, first row | 0 | 0 | 0 |
 
-Drag, draw on a canvas, or press a part for which the app offers no action. It says so instead of trying a pointer.
+Against Cua Driver neither row shows a lead in tasks done; the lead is in time and cost. With the front allowed all three did 29
+or 30 of 30. On a copy of Ontology Atlas 20 of 20 tasks reached their end in each of three rounds
+([trial](trials/2026-12-26-atlas.md)). Not tried yet: the permission limited to chosen apps, a person typing meanwhile.
 
-MIT
+## Limits
+
+- **macOS only**, tried on macOS 27.3 on Apple silicon alone.
+- **Waking an app from behind is not a promise of macOS.** The calls are public, but nothing says that apps will go on
+  believing them. An app without a Dock icon can lose the state while its own menu opens. A menu may show for a blink
+  while its entries are read.
+- **A window of Chromium or Electron that is wholly covered is moved** so far that a corner shows, because such an app
+  stops drawing and tells nothing while it is covered. It is put back afterwards. `may_move_the_window = false` forbids
+  it; the look then says that the window is covered.
+- **No dragging**, no drawing, no scrolling by a wheel.
+- A window that is minimised or on another desktop was not tried, nor were several displays.
+- It sees and changes what the person could. Text of an app is quoted as data, but a model that reads it can still be
+  talked into something. Give it one app, not all of them.
+
+## Licence
+
+MIT, see [LICENSE](LICENSE). The crates it is built on are under MIT, Apache-2.0, Zlib or Unicode-3.0. The Tauri sample
+app also builds five crates under MPL-2.0; it is only for the tests and no part of the crate. No code, names or pictures were
+taken from the tools it was compared with.
+
+`trials/` holds no app and no code of one. The start states are made-up notes, feeds and accounts in the files the tried apps
+write (FSNotes, Yaak, Actual, NetNewsWire and Super Productivity: MIT; Kanri: GPL-3.0; DB Browser for SQLite: MPL-2.0 and
+GPL-3.0-or-later). Their names belong to their owners, who have no part in this.

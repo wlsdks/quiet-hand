@@ -2,9 +2,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::Change;
 
+/// What a text holds in the place of a picture or a drawn box.
+pub const NO_LETTER: char = '\u{fffc}';
+
 /// One part of the app's windows. `id` stays the same for as long as the part
 /// lives, also over several looks.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct Part {
     pub id: u32,
     pub depth: u16,
@@ -17,8 +20,19 @@ pub struct Part {
     pub focused: bool,
     pub selected: bool,
     pub pressable: bool,
+    /// A row of a list: pressing it selects it.
+    pub selectable: bool,
+    /// What the app itself offers for this part beside a press, such as
+    /// "Delete" on a row.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub offers: Vec<String>,
     /// A password field. Its value is never asked for.
     pub secret: bool,
+    /// The app does not tell reliably whether this is on. There is no value then.
+    pub doubtful: bool,
+    /// The words drawn on the same line as a switch that has no name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub beside: Option<String>,
 }
 
 /// What the app showed at one moment.
@@ -27,6 +41,9 @@ pub struct Look {
     pub parts: Vec<Part>,
     /// The walk stopped at its limit of parts or of time, so parts are missing.
     pub cut_short: bool,
+    /// Other windows cover the app whole and it draws its page with Chromium,
+    /// which then stops: what it shows may be old.
+    pub covered: bool,
     pub took_ms: u64,
 }
 
@@ -36,7 +53,8 @@ pub struct Look {
 pub enum Target {
     /// The number a look gave.
     Id(u32),
-    /// The one part with this name; two of the same name are refused.
+    /// The one part with this name, or the one text that reads so. Of several,
+    /// the only one that can do what is asked; otherwise it is refused.
     Named {
         name: String,
         #[serde(default)]
@@ -44,16 +62,59 @@ pub enum Target {
     },
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "act", rename_all = "snake_case")]
 pub enum Act {
     Press {
         part: Target,
     },
+    /// Presses a point of the foremost window, counted from its upper left corner
+    /// in points as macOS counts them. For what is drawn and no part: a map, a
+    /// canvas. The pointer does not move.
+    PressAt {
+        x: f64,
+        y: f64,
+        /// A double click, which opens a cell of a table for writing.
+        #[serde(default)]
+        twice: bool,
+    },
     /// Replaces the whole text of a field.
     Write {
         part: Target,
         text: String,
+    },
+    /// Says how a part shall be, not how to get there: a checkbox `on` or
+    /// `off`, a pop-up menu on an entry, a field with a text. A part that is
+    /// so already is left alone. The name of a label means the control after it.
+    Set {
+        part: Target,
+        #[serde(alias = "text")]
+        to: String,
+    },
+    /// Marks a passage in a text, for a command that works on what is marked.
+    Mark {
+        part: Target,
+        text: String,
+    },
+    /// Puts text behind what a field already holds.
+    Append {
+        part: Target,
+        text: String,
+    },
+    /// The menu a right click opens. Without a path it tells the entries.
+    MenuOf {
+        part: Target,
+        #[serde(default)]
+        path: Vec<String>,
+    },
+    /// Something the part offers by name, see [`Part::offers`].
+    Offer {
+        part: Target,
+        name: String,
+    },
+    /// One key, for this app only. The person's keyboard is not touched.
+    Key {
+        key: Key,
     },
     /// Picks an entry of a pop-up menu.
     Choose {
@@ -64,6 +125,20 @@ pub enum Act {
     Menu {
         path: Vec<String>,
     },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Key {
+    Enter,
+    Escape,
+    Tab,
+    Space,
+    Delete,
+    Up,
+    Down,
+    Left,
+    Right,
 }
 
 /// What is known after an act. It never says that the app works.
@@ -78,12 +153,34 @@ pub enum Outcome {
     Unknown,
 }
 
+/// Whether the app shows what the act asked for, read anew at the end.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "is", rename_all = "snake_case")]
+pub enum Asked {
+    /// The act named no end, as a press does not. Only the change tells.
+    NoEnd,
+    /// The part is as asked. That is what the app shows; whether it has saved
+    /// it is another question.
+    So,
+    /// The part is something else, also if it was right for a moment.
+    NotSo { now: String },
+    /// The app does not tell. Nobody may call this done without another look.
+    Unknown,
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub struct Report {
     pub outcome: Outcome,
+    pub asked: Asked,
     pub change: Change,
+    /// The part that has the focus now, if another one had it before.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub focus: Option<Part>,
     /// The app was still changing when the wait ended.
     pub still_changing: bool,
+    /// The app brought itself to the front. The person's app was put back in
+    /// front at once, where the system let us.
+    pub came_forward: bool,
     pub took_ms: u64,
 }
 
@@ -104,15 +201,37 @@ pub enum Refusal {
     },
     Secret,
     SwitchedOff,
+    /// Off, and the app is behind. Some apps keep a command off until they are
+    /// in front; from behind nothing more can be tried.
+    OffBehind,
+    /// The app does not tell whether this is on, so it cannot be set.
+    Doubtful,
     CannotPress,
     CannotWrite,
+    /// The text holds pictures or boxes that read as no letter. Writing it anew
+    /// would lose them.
+    WouldLose,
+    /// The part has no menu of its own.
+    NoMenu,
     /// The field holds something else than what was written.
     NotTaken {
         now: String,
     },
     NoSuchOption {
         options: Vec<String>,
+        /// The entries that are there but cannot be picked now.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        switched_off: Vec<String>,
     },
+}
+
+impl Refusal {
+    pub(crate) fn only(options: Vec<String>) -> Self {
+        Self::NoSuchOption {
+            options,
+            switched_off: Vec::new(),
+        }
+    }
 }
 
 impl std::fmt::Display for Refusal {
@@ -126,14 +245,37 @@ impl std::fmt::Display for Refusal {
             Self::Ambiguous { ids } => write!(f, "several parts have this name: {ids:?}"),
             Self::Secret => f.write_str("a password field is neither read nor written"),
             Self::SwitchedOff => f.write_str("the app has switched this off"),
+            Self::OffBehind => f.write_str(
+                "the app has switched this off, and it is behind; some commands work only with the app in front, which this program may not do now",
+            ),
+            Self::Doubtful => f.write_str(
+                "the app does not tell whether this is on; see it in a picture, press it once only if it is wrong there, and see it in a picture again",
+            ),
             Self::CannotPress => f.write_str("this part offers no way to press it"),
-            Self::CannotWrite => f.write_str("this part takes no text"),
+            Self::CannotWrite => f.write_str("this part takes no text and is no label of a control"),
+            Self::WouldLose => f.write_str(
+                "the text holds boxes or pictures that cannot be read and would be lost; append instead",
+            ),
+            Self::NoMenu => f.write_str("this part has no menu of its own"),
             Self::NotTaken { now } => {
                 write!(f, "the field did not take the text; it holds {now:?}")
             }
-            Self::NoSuchOption { options } => write!(f, "no such entry; there are {options:?}"),
+            Self::NoSuchOption {
+                options,
+                switched_off,
+            } => {
+                write!(f, "no such entry; there are {options:?}")?;
+                if !switched_off.is_empty() {
+                    write!(f, " and, switched off now, {switched_off:?}")?;
+                }
+                Ok(())
+            }
         }
     }
 }
 
 impl std::error::Error for Refusal {}
+
+pub(crate) fn is_a_switch(role: &str) -> bool {
+    matches!(role, "CheckBox" | "RadioButton" | "Switch" | "Toggle")
+}
