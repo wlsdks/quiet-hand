@@ -114,3 +114,7 @@ or 30 of 30. On a copy of Ontology Atlas 20 of 20 tasks reached their end in eac
 MIT, see [LICENSE](LICENSE). The crates it is built on are under MIT, Apache-2.0, Zlib or Unicode-3.0. The Tauri sample
 app also builds five crates under MPL-2.0; it is only for the tests and no part of the crate. No code, names or pictures were
 taken from the tools it was compared with.
+
+`trials/` holds no app and no code of one. The start states are made-up notes, feeds and accounts in the files the tried apps
+write (FSNotes, Yaak, Actual, NetNewsWire and Super Productivity: MIT; Kanri: GPL-3.0; DB Browser for SQLite: MPL-2.0 and
+GPL-3.0-or-later). Their names belong to their owners, who have no part in this.
