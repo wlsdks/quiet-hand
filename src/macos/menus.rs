@@ -274,7 +274,7 @@ impl Hand {
         if self.staying.is_some() {
             return act(self);
         }
-        let awake = Awake::new(self.pid);
+        let awake = Awake::new(self.pid, self.persons_app.as_ref());
         self.awake = true;
         let result = act(self);
         self.awake = false;

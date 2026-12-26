@@ -398,8 +398,8 @@ impl Hand {
         self.shows_a_page = before.parts.iter().any(|p| p.role == "WebArea");
         if (self.needs_sight || self.shows_a_page) && !self.in_front() {
             match &mut self.staying {
-                Some(awake) => awake.again(self.menu_was_open),
-                none => *none = Awake::new(self.pid),
+                Some(awake) => awake.again(self.menu_was_open, self.persons_app.as_ref()),
+                none => *none = Awake::new(self.pid, self.persons_app.as_ref()),
             }
         }
         self.menu_was_open = matches!(

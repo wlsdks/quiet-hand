@@ -3,7 +3,10 @@
 //! it. This sends the same events to that one process. The front app, the order
 //! of the windows, the pointer and where the keyboard goes all stay.
 
-use std::{thread::sleep, time::Duration};
+use std::{
+    thread::sleep,
+    time::{Duration, Instant},
+};
 
 use objc2_app_kit::{NSEvent, NSEventModifierFlags, NSEventSubtype, NSEventType};
 use objc2_core_graphics::{CGDisplayBounds, CGEvent, CGMainDisplayID};
@@ -13,6 +16,8 @@ use super::{ax, picture::foremost_window};
 
 const HEARD_WITHIN: Duration = Duration::from_millis(60);
 const HELD_FOR: Duration = Duration::from_millis(15);
+/// The state is told anew after this long, even if nothing seems to have changed.
+const HOLDS_FOR: Duration = Duration::from_secs(3);
 /// Beside the window, where no part of it lies: the window becomes the key one
 /// and nothing in it is pressed.
 const BESIDE: (f64, f64) = (-20.0, -20.0);
@@ -21,14 +26,20 @@ const BESIDE: (f64, f64) = (-20.0, -20.0);
 pub struct Awake {
     pid: i32,
     window: isize,
+    /// When it was told last, and who was in front then.
+    told: Option<(Instant, Option<ax::Element>)>,
 }
 
 impl Awake {
     /// `None` if the app shows no window that could be the key one.
-    pub fn new(pid: i32) -> Option<Self> {
+    pub fn new(pid: i32, front: Option<&ax::Element>) -> Option<Self> {
         let window = foremost_window(pid)?.number as isize;
-        let mut awake = Self { pid, window };
-        awake.again(false);
+        let mut awake = Self {
+            pid,
+            window,
+            told: None,
+        };
+        awake.again(false, front);
         Some(awake)
     }
 
@@ -37,11 +48,25 @@ impl Awake {
     ///
     /// Behind a system menu the window stops being the key one, and a click alone
     /// does not always make it so again: the app has to go to rest first.
-    pub fn again(&mut self, after_a_menu: bool) {
+    ///
+    /// In a row of acts it lasts: with the same window, the same app in front and
+    /// only a moment gone, nothing has to be said.
+    pub fn again(&mut self, after_a_menu: bool, front: Option<&ax::Element>) {
+        let before = self.window;
         if let Some(window) = foremost_window(self.pid) {
             self.window = window.number as isize;
         }
         let app = ax::app(self.pid);
+        let lasts = |(at, who): &(Instant, Option<ax::Element>)| {
+            at.elapsed() < HOLDS_FOR && who.as_ref() == front
+        };
+        if !after_a_menu
+            && before == self.window
+            && self.told.as_ref().is_some_and(lasts)
+            && ax::feels_active(&app)
+        {
+            return;
+        }
         if after_a_menu && !ax::in_front(self.pid) {
             self.tell(NSEventSubtype::ApplicationDeactivated);
             sleep(HEARD_WITHIN);
@@ -52,6 +77,7 @@ impl Awake {
         }
         click(self.pid, self.window, BESIDE, 1);
         sleep(HEARD_WITHIN);
+        self.told = Some((Instant::now(), front.cloned()));
     }
 
     fn tell(&self, what: NSEventSubtype) {
