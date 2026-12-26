@@ -15,8 +15,9 @@ use super::{
     words,
 };
 use crate::{
-    Act, Asked, Key, Look, Outcome, Part, Refusal, Report, Target, difference, model::is_a_switch,
-    way::Done,
+    Act, Asked, Key, Look, Outcome, Part, Refusal, Report, Target, difference,
+    model::is_a_switch,
+    way::{self, Done},
 };
 
 const MOST_PARTS: usize = 5_000;
@@ -118,11 +119,16 @@ pub struct Hand {
     /// its text the moment the page stops being it.
     pub(super) staying: Option<Awake>,
     /// The act before opened a menu of the system.
-    menu_was_open: bool,
+    pub(super) menu_was_open: bool,
     shows_a_page: bool,
     /// What was done so far, for a way to keep.
     pub(super) done: VecDeque<Done>,
     pub(super) forgotten: usize,
+    /// What the app showed when the last act was over.
+    after: Option<Look>,
+    /// Refuse an act if something has come up since the one before. For acts in a row
+    /// that were thought out together: a dialog can be late.
+    pub wary: bool,
     /// Set it from another thread, and a way stops before its next step.
     pub halt: Arc<AtomicBool>,
     /// Refuse to act while the person has the app in front.
@@ -190,6 +196,8 @@ impl Hand {
             shows_a_page: false,
             done: VecDeque::new(),
             forgotten: 0,
+            after: None,
+            wary: false,
             halt: Arc::default(),
             leave_front_app_alone: true,
             may_borrow_the_front: false,
@@ -262,6 +270,13 @@ impl Hand {
         if sight == peek::Sight::JustMoved {
             sleep(PAGE_CATCHES_UP);
         }
+    }
+
+    /// To be called when no act follows for a while: windows go back to their place, and
+    /// the app learns that it is not the active one.
+    pub fn rest(&mut self) {
+        self.staying = None;
+        peek::back(&mut self.moved);
     }
 
     pub(super) fn give_the_front_back(&mut self) {
@@ -395,6 +410,14 @@ impl Hand {
         // can keep them from it, but the person gets the front back at once.
         self.came_forward = false;
         let before = self.look()?;
+        let focus = before.parts.iter().rfind(|p| p.focused).map(|p| p.id);
+        if let Some(after) = self.after.take().filter(|_| self.wary) {
+            let since = difference(&after, &before);
+            if since.takes_over(focus) {
+                let new = way::texts_of(&since.new);
+                return Err(Refusal::CameUp { new });
+            }
+        }
         self.shows_a_page = before.parts.iter().any(|p| p.role == "WebArea");
         if (self.needs_sight || self.shows_a_page) && !self.in_front() {
             match &mut self.staying {
@@ -493,6 +516,7 @@ impl Hand {
         report.came_forward = self.came_forward;
         report.took_ms = started.elapsed().as_millis() as u64;
         self.note(act, meant, before, &report, after.as_ref());
+        self.after = after;
         Ok(report)
     }
 
@@ -585,7 +609,7 @@ impl Hand {
         target: &Target,
         can: impl Fn(&Part) -> bool,
     ) -> Result<(Part, Element), Refusal> {
-        let mut found: Vec<&Part> = match target {
+        let mut found: Vec<&Part> = match &target.settled(look)? {
             Target::Id(id) => look.parts.iter().filter(|p| p.id == *id).collect(),
             Target::Named { name, role } => {
                 let called = |by: fn(&Part) -> Option<&str>| -> Vec<&Part> {

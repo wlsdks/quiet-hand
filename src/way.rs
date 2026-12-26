@@ -14,9 +14,6 @@ const MOST_WORDS: usize = 12;
 const MOST_NEW: usize = 14;
 const OPEN: &str = "{{";
 const CLOSE: &str = "}}";
-/// A value this long is found inside a text too. A shorter one, such as "a", stands in
-/// too many texts that have nothing to do with it.
-const LONG_ENOUGH: usize = 3;
 
 /// How a part is known again.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -103,6 +100,10 @@ pub struct Keep {
     /// The step the job began with. What was done before it was something else.
     #[serde(default)]
     pub from: Option<usize>,
+    /// Blanks whose value is meant wherever it was typed. Otherwise a value that was
+    /// typed in two steps is refused: "2" can be an amount and a rank.
+    #[serde(default)]
+    pub everywhere: Vec<String>,
     /// The steps that were needed, in their order. None named means all.
     #[serde(default)]
     pub steps: Vec<usize>,
@@ -165,6 +166,15 @@ pub enum Stop {
         step: usize,
         now: Vec<Vec<String>>,
     },
+    /// The first steps are no longer known, so nobody can say that these are all.
+    Forgotten {
+        known: usize,
+    },
+    /// The value of this blank was typed in several steps.
+    TypedTwice {
+        name: String,
+        steps: Vec<usize>,
+    },
     /// Somebody called it off.
     Halted {
         step: usize,
@@ -209,6 +219,22 @@ fn word(part: &Part) -> Option<&str> {
         _ => Some(part.name.as_str()),
     };
     text.map(str::trim).filter(|t| !t.is_empty())
+}
+
+/// What an act puts into the app.
+fn typed(act: &Act) -> Option<&str> {
+    match act {
+        Act::Write { text, .. } | Act::Append { text, .. } | Act::Set { to: text, .. } => {
+            Some(text)
+        }
+        Act::Choose { option, .. } => Some(option),
+        _ => None,
+    }
+}
+
+pub(crate) fn texts_of(parts: &[Part]) -> Vec<String> {
+    let texts = parts.iter().filter_map(word);
+    texts.take(MOST_WORDS).map(Into::into).collect()
 }
 
 fn words(look: &Look, from: usize, to: usize) -> Vec<String> {
@@ -389,6 +415,7 @@ pub(crate) fn reads(look: &Look, texts: &[String]) -> bool {
 
 /// The one part a proof names: by its number, its name, or what it reads.
 pub(crate) fn meant<'a>(look: &'a Look, target: &Target) -> Option<&'a Part> {
+    let target = &target.settled(look).ok()?;
     let mut found = look.parts.iter().filter(|p| match target {
         Target::Id(id) => p.id == *id,
         Target::Named { name, role } => {
@@ -499,12 +526,26 @@ pub(crate) fn keep(
         steps: kept,
         proof,
     };
-    way.with_blanks(&keep.blanks)
+    way.with_blanks(&keep.blanks, &keep.everywhere)
 }
 
 impl Way {
     /// Puts a named blank wherever one of the values stands.
-    fn with_blanks(self, blanks: &BTreeMap<String, String>) -> Result<Self, Stop> {
+    fn with_blanks(
+        self,
+        blanks: &BTreeMap<String, String>,
+        everywhere: &[String],
+    ) -> Result<Self, Stop> {
+        for (name, value) in blanks.iter().filter(|(n, _)| !everywhere.contains(n)) {
+            let holds = |t: &str| t == value || put_inside(t, value, OPEN) != t;
+            let steps = self.steps.iter().enumerate();
+            let typed = steps.filter(|(_, s)| typed(&s.act).is_some_and(holds));
+            let steps: Vec<usize> = typed.map(|(n, _)| n + 1).collect();
+            if steps.len() > 1 {
+                let name = name.clone();
+                return Err(Stop::TypedTwice { name, steps });
+            }
+        }
         let mut way = serde_json::to_value((&self.steps, &self.proof)).map_err(unreadable)?;
         if texts(&way).any(|t| t.contains(OPEN) || t.contains(CLOSE)) {
             return Err(Stop::Unreadable);
@@ -576,21 +617,30 @@ fn fill(text: &str, with: &BTreeMap<String, String>) -> String {
     out + rest
 }
 
-/// Puts the blank where the value stands. A short one has to be a word by itself, and a
-/// number is not taken for one: "2" stands in "2 of 3" by chance.
+/// Puts the blank where the value stands as a word. "art" is no part of "Start", and a
+/// short number stands in "2 of 3" by chance.
 fn put_inside(text: &str, value: &str, blank: &str) -> String {
-    // A Korean, Chinese or Japanese letter says as much as two others: "톱날" is a word.
-    let says = |c: char| 1 + usize::from(c >= '\u{1100}');
-    if value.chars().map(says).sum::<usize>() >= LONG_ENOUGH {
-        return text.replace(value, blank);
+    // Korean, Chinese and Japanese words have no space behind them, and two letters
+    // are a word: "톱날을". One letter alone has to stand by itself.
+    let dense = |c: char| c >= '\u{1100}';
+    let long = value.chars().filter(|c| dense(*c)).count() > 1 || value.chars().count() > 2;
+    if !long && !value.chars().any(char::is_alphabetic) {
+        return text.into();
     }
+    let joined = |inner: Option<char>, outer: Option<char>| {
+        let (Some(inner), Some(outer)) = (inner, outer) else {
+            return false;
+        };
+        let letters = inner.is_alphanumeric() && outer.is_alphanumeric();
+        letters && !(long && (dense(inner) || dense(outer)))
+    };
     let mut out = String::new();
     let mut from = 0;
     for (at, _) in text.match_indices(value) {
         let end = at + value.len();
-        let inside = |c: Option<char>| c.is_some_and(char::is_alphanumeric);
-        let word = !inside(text[..at].chars().next_back()) && !inside(text[end..].chars().next());
-        if word && value.chars().any(char::is_alphabetic) {
+        let before = joined(value.chars().next(), text[..at].chars().next_back());
+        let behind = joined(value.chars().next_back(), text[end..].chars().next());
+        if !before && !behind {
             out.push_str(&text[from..at]);
             out.push_str(blank);
             from = end;
@@ -725,6 +775,14 @@ impl std::fmt::Display for Stop {
             Self::AnotherSelection { step, now } => {
                 write!(f, "step {step}: something else is selected: {now:?}")
             }
+            Self::Forgotten { known } => write!(
+                f,
+                "the steps before {known} are no longer known; name the ones that were needed"
+            ),
+            Self::TypedTwice { name, steps } => write!(
+                f,
+                "the value of {name:?} was typed in the kept steps {steps:?}; if it is meant in all of them, name the blank in everywhere, otherwise do it with values that differ"
+            ),
             Self::Halted { step } => write!(f, "called off before step {step}"),
             Self::AnotherFocus { step } => {
                 write!(f, "step {step}: the key would go to another part than before")
@@ -996,6 +1054,47 @@ mod tests {
         assert_eq!(put("a cat", "a"), "_ cat");
         assert_eq!(put("톱 하나, 톱니", "톱"), "_ 하나, 톱니");
         assert_eq!(put("2 of 3", "2"), "2 of 3");
-        assert_eq!(put("Hammers", "Hammer"), "_s");
+        assert_eq!(put("Hammers, Hammer", "Hammer"), "Hammers, _");
+        assert_eq!(put("Start", "art"), "Start");
+        assert_eq!(put("PC방 PC", "PC"), "PC방 _");
+    }
+
+    #[test]
+    fn a_value_typed_twice_is_not_taken_for_one_blank() {
+        let set = |part: &str, to: &str| Step {
+            act: Act::Set {
+                part: Target::Named {
+                    name: part.into(),
+                    role: None,
+                },
+                to: to.into(),
+            },
+            part: None,
+            selected: None,
+            selects: false,
+            changes: true,
+            as_asked: true,
+            opens: vec![],
+        };
+        let way = |other: &str| Way {
+            version: 1,
+            app: String::new(),
+            goal: String::new(),
+            blanks: vec![],
+            steps: vec![set("Amount", "20"), set("Rank", other)],
+            proof: vec![],
+        };
+        let of = blanks(&[("amount", "20")]);
+        let steps = vec![1, 2];
+        let name = "amount".to_owned();
+        assert_eq!(
+            way("20").with_blanks(&of, &[]),
+            Err(Stop::TypedTwice {
+                name: name.clone(),
+                steps
+            })
+        );
+        assert!(way("20").with_blanks(&of, &[name]).is_ok());
+        assert!(way("3").with_blanks(&of, &[]).is_ok());
     }
 }

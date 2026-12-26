@@ -125,6 +125,22 @@ pub struct Window {
     pub frame: Frame,
 }
 
+/// The processes that have a window at all, also one that is minimised or on another
+/// desktop.
+pub fn owners() -> Vec<i32> {
+    let list = CGWindowListCopyWindowInfo(CGWindowListOption::OptionAll, 0);
+    let Some(list) = list else {
+        return Vec::new();
+    };
+    let list: CFRetained<CFArray<CFDictionary<CFString, CFType>>> =
+        unsafe { CFRetained::cast_unchecked(list) };
+    let owner = CFString::from_static_str("kCGWindowOwnerPID");
+    let owners = list
+        .iter()
+        .filter_map(|w| w.get(&owner)?.downcast_ref::<CFNumber>()?.as_i32());
+    owners.collect()
+}
+
 /// The windows on the screen from the front to the back. Only owners, numbers
 /// and frames are read, no titles.
 pub fn windows() -> Vec<Window> {

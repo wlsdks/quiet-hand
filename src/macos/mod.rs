@@ -11,9 +11,9 @@ mod words;
 
 use serde::Serialize;
 
-pub use apps::{App, open, running};
+pub use apps::{App, installed, open, running, running_in_sight};
 pub use hand::{Hand, wake};
-pub use picture::picture;
+pub use picture::{Pictured, picture, pictured};
 pub use ways::{Ended, Went};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]

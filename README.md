@@ -48,7 +48,7 @@ Then ask in plain words: "Add milk to my shopping list in Reminders."
 - **It stops rather than guess**: a name two parts share, a dialog that was not there before, a field that holds something
   else than what was written.
 - **You can see what it did.** `~/Library/Application Support/quiet-hand/acts.jsonl` holds each act and how it ended; of
-  what was typed only the length. The ways lie beside it as plain JSON. Only your user can read them, nothing is sent
+  what was typed only the length, though a part you press can bear a text of yours in its name. The ways lie beside it as plain JSON. Only your user can read them, nothing is sent
   anywhere by this program. What the AI looks at does go to the maker of your AI.
 - **No code from a stranger runs.** A way holds only the acts below, but it presses what it says: go only ways you trust.
 - What it cannot do: keep an AI from being talked into something by a text in an app you have opened to it. Name few apps.
@@ -211,7 +211,8 @@ or 30 of 30. On a copy of Ontology Atlas 20 of 20 tasks reached their end in eac
   believing them. An app without a Dock icon can lose the state while its own menu opens. A menu may show for a blink
   while its entries are read.
 - **A window of Chromium or Electron that is wholly covered is moved** so far that a corner shows, because such an app
-  stops drawing and tells nothing while it is covered. It is put back afterwards. `may_move_the_window = false` forbids
+  stops drawing and tells nothing while it is covered. It is put back when nothing was asked for a
+  minute, when the app comes to the front and when the program ends. `may_move_the_window = false` forbids
   it; the look then says that the window is covered.
 - **A way sees what the app shows, no more.** If an app says "Saved" and has not saved, the way believes it. A button
   without a name is known by its place among its like; if two such buttons have changed places, only what follows the press

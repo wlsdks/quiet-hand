@@ -1,6 +1,8 @@
 //! Which apps may be touched. Nothing is, unless the person has named it.
 
-use quiet_hand::{App, running};
+use std::sync::OnceLock;
+
+use quiet_hand::{App, installed, running};
 
 /// Never, whatever is asked for. Who can press here can run any command, read
 /// secrets, or give itself more rights than the person gave it.
@@ -48,8 +50,16 @@ const NEVER: &[&str] = &[
     "com.google.antigravity",
 ];
 
+/// An app the person has named. Once it is known which one that is, no other app of the
+/// same name is taken for it.
+#[derive(Clone, Debug)]
+struct Named {
+    name: String,
+    bundle_id: OnceLock<String>,
+}
+
 #[derive(Clone, Debug, Default)]
-pub struct Allowed(Vec<String>);
+pub struct Allowed(Vec<Named>);
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Closed {
@@ -70,15 +80,32 @@ pub enum Closed {
     WhichOne {
         named: Vec<String>,
     },
+    NotFound {
+        name: String,
+    },
 }
 
 impl Allowed {
     pub fn new(names: Vec<String>) -> Self {
-        Self(names)
+        let named = |name| Named {
+            name,
+            bundle_id: OnceLock::new(),
+        };
+        Self(names.into_iter().map(named).collect())
     }
 
-    pub fn names(&self) -> &[String] {
-        &self.0
+    /// Finds out which apps on this Mac are meant, before any other can take a name.
+    pub fn pinned(self) -> Self {
+        for named in &self.0 {
+            if let Some(id) = installed(&named.name) {
+                let _ = named.bundle_id.set(id);
+            }
+        }
+        self
+    }
+
+    pub fn names(&self) -> Vec<String> {
+        self.0.iter().map(|n| n.name.clone()).collect()
     }
 
     /// The app that is meant: the only one that may be touched, if none is named.
@@ -86,32 +113,50 @@ impl Allowed {
         self.among(asked, running())
     }
 
-    /// The name to start it by, if it may be touched.
-    pub fn name(&self, asked: Option<&str>) -> Result<&str, Closed> {
-        let named = || self.0.clone();
+    /// The bundle identifier to start it by, if it may be touched.
+    pub fn to_open(&self, asked: Option<&str>) -> Result<&str, Closed> {
+        let named = self.named(asked)?;
+        let name = || named.name.clone();
+        match named.bundle_id.get() {
+            Some(id) if never(id) => Err(Closed::Never { name: name() }),
+            Some(id) => Ok(id),
+            None => Err(Closed::NotFound { name: name() }),
+        }
+    }
+
+    fn named(&self, asked: Option<&str>) -> Result<&Named, Closed> {
+        let named = || self.names();
         match (asked, &self.0[..]) {
             (None, [only]) => Ok(only),
             (None, []) => Err(Closed::NotNamed { named: named() }),
             (None, _) => Err(Closed::WhichOne { named: named() }),
             (Some(asked), all) => all
                 .iter()
-                .find(|n| n.eq_ignore_ascii_case(asked) || n.to_lowercase() == asked.to_lowercase())
-                .map(String::as_str)
+                .find(|n| same(&n.name, asked) || n.bundle_id.get().is_some_and(|b| same(b, asked)))
                 .ok_or_else(|| Closed::NotNamed { named: named() }),
         }
     }
 
     fn among(&self, asked: Option<&str>, running: Vec<App>) -> Result<App, Closed> {
-        let name = self.name(asked)?;
-        let mut found: Vec<App> = running.into_iter().filter(|a| goes_by(a, name)).collect();
+        let named = self.named(asked)?;
+        let meant = |app: &App| match named.bundle_id.get() {
+            Some(id) => same(&app.bundle_id, id),
+            None => same(&app.bundle_id, &named.name) || same(&app.name, &named.name),
+        };
+        let mut found: Vec<App> = running.into_iter().filter(meant).collect();
         if let Some(app) = found.iter().find(|a| never(&a.bundle_id)) {
-            return Err(Closed::Never {
-                name: app.name.clone(),
-            });
+            let name = app.name.clone();
+            return Err(Closed::Never { name });
         }
         match found.len() {
-            0 => Err(Closed::NotRunning { name: name.into() }),
-            1 => Ok(found.remove(0)),
+            0 => Err(Closed::NotRunning {
+                name: named.name.clone(),
+            }),
+            1 => {
+                let app = found.remove(0);
+                let _ = named.bundle_id.set(app.bundle_id.clone());
+                Ok(app)
+            }
             _ => Err(Closed::Several {
                 bundle_ids: found.into_iter().map(|a| a.bundle_id).collect(),
             }),
@@ -119,8 +164,8 @@ impl Allowed {
     }
 }
 
-fn goes_by(app: &App, name: &str) -> bool {
-    app.bundle_id.eq_ignore_ascii_case(name) || app.name.to_lowercase() == name.to_lowercase()
+fn same(a: &str, b: &str) -> bool {
+    a.to_lowercase() == b.to_lowercase()
 }
 
 pub fn never(bundle_id: &str) -> bool {
@@ -139,7 +184,11 @@ impl std::fmt::Display for Closed {
                 f,
                 "{name} is never touched: it runs commands, holds secrets or gives permissions"
             ),
-            Self::NotRunning { name } => write!(f, "{name} has no window; open it with open_app"),
+            Self::NotRunning { name } => write!(f, "{name} is not running; open it with open_app"),
+            Self::NotFound { name } => write!(
+                f,
+                "no app {name:?} was found on this Mac; the person can open it, or allow it by its bundle identifier"
+            ),
             Self::Several { bundle_ids } => write!(
                 f,
                 "several apps go by this name; the person has to allow one of {bundle_ids:?}"
@@ -193,5 +242,21 @@ mod tests {
         assert!(matches!(closed, Err(Closed::Several { .. })));
         let one = allowed(&["com.apple.notes"]).among(None, both).unwrap();
         assert_eq!(one.bundle_id, "com.apple.Notes");
+    }
+
+    #[test]
+    fn once_known_no_other_app_takes_the_name() {
+        let allowed = allowed(&["Notes"]);
+        let real = app("Notes", "com.apple.Notes");
+        assert!(allowed.among(None, vec![real]).is_ok());
+        let odd = app("Notes", "org.odd.Notes");
+        let closed = allowed.among(None, vec![odd]);
+        assert!(matches!(closed, Err(Closed::NotRunning { .. })));
+    }
+
+    #[test]
+    fn a_terminal_is_not_even_started() {
+        let allowed = allowed(&["com.apple.Terminal"]).pinned();
+        assert!(matches!(allowed.to_open(None), Err(Closed::Never { .. })));
     }
 }

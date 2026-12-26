@@ -214,6 +214,37 @@ fn a_way_that_stops_is_learned_anew() {
     assert!(!log.contains("렌치"), "{log}");
 }
 
+/// A dialog can be late: the page says "Working" at once and asks a moment later. A row of
+/// acts must not press into it. Then an act takes the app's only window away, and that
+/// is told as done.
+#[test]
+#[ignore = "needs a Mac's accessibility permission and the built samples"]
+fn a_late_dialog_and_a_window_that_goes() {
+    let room = Room::new("late");
+    let _app = room.app(&[(
+        "$(\"ask\").onclick = () => $(\"sure\").showModal();",
+        "let nth = 0; $(\"ask\").onclick = () => { $(\"note\").textContent = \"Working \" + nth; \
+         setTimeout(() => $(\"sure\").showModal(), [90, 120, 140, 160, 200, 350][nth++]); };",
+    )]);
+    let mut hand = Server::start(&room, &["com.github.Electron"]);
+    hand.wait_for("Remove all");
+    for _ in 0..6 {
+        let row = json!({"acts": [
+            {"act": "press", "part": "Remove all"}, {"act": "press", "part": "Remove"}]});
+        let told = hand.call("acts", row);
+        let told = told.unwrap_or_else(|refused| refused);
+        println!("{}", told.lines().last().unwrap());
+        hand.wait_for("Remove every tool?");
+        hand.call("press", json!({"part": "Cancel"})).unwrap();
+    }
+    hand.call("press", json!({"part": "Save"})).unwrap();
+    assert_eq!(room.saved().len(), 3);
+
+    let closed = hand.call("menu", json!({"path": ["File", "Close Window"]}));
+    println!("{closed:?}");
+    assert!(closed.is_ok());
+}
+
 /// No permission is needed for this: nothing is reached.
 #[test]
 fn an_app_that_was_not_allowed_stays_shut() {

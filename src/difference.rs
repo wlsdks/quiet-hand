@@ -4,6 +4,9 @@ use serde::Serialize;
 
 use crate::{Look, Part};
 
+/// More parts than these gone at once are another page.
+const MOST_GONE: usize = 3;
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct Change {
     pub new: Vec<Part>,
@@ -15,6 +18,14 @@ pub struct Change {
 impl Change {
     pub fn is_empty(&self) -> bool {
         self.new.is_empty() && self.gone.is_empty() && self.changed.is_empty()
+    }
+
+    /// Whether something came up that a person would read before going on: a window, or
+    /// what a page draws like one. That takes the focus to itself, or what was there
+    /// before cannot be reached any more. `focus` is the part that has it now.
+    pub fn takes_over(&self, focus: Option<u32>) -> bool {
+        let window = |p: &Part| matches!(p.role.as_str(), "Window" | "Sheet" | "Dialog");
+        self.new.iter().any(|p| window(p) || Some(p.id) == focus) || self.gone.len() > MOST_GONE
     }
 }
 

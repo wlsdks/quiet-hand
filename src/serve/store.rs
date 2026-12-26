@@ -36,7 +36,25 @@ impl Store {
                 .mode(0o700)
                 .create(folder)?;
         }
-        Ok(Self(root))
+        let store = Self(root);
+        store.clear_moments();
+        Ok(store)
+    }
+
+    /// A program that was killed could not take its picture away.
+    fn clear_moments(&self) {
+        let files = fs::read_dir(&self.0).into_iter().flatten().flatten();
+        for file in files.map(|f| f.path()) {
+            let name = file
+                .file_stem()
+                .and_then(|n| n.to_str())
+                .unwrap_or_default();
+            let pid = name.strip_prefix("moment-").and_then(|p| p.parse().ok());
+            // Asks only whether the process is there; no signal is sent.
+            if pid.is_some_and(|pid: i32| unsafe { libc::kill(pid, 0) } != 0) {
+                let _ = fs::remove_file(file);
+            }
+        }
     }
 
     fn file(&self, folder: &str, name: &str) -> io::Result<PathBuf> {
@@ -85,8 +103,9 @@ impl Store {
         Ok(ways)
     }
 
-    /// What was pressed, never what was written: the texts are the person's.
-    pub fn note_act(&self, app: &str, act: &Act, outcome: &str) {
+    /// What was pressed, never what was written: the texts are the person's. `typed` are
+    /// those written before, for a button can bear them in its name.
+    pub fn note_act(&self, app: &str, act: &Act, outcome: &str, typed: &[String]) {
         let mut act = json!(act);
         for secret in ["text", "to"] {
             if let Some(text) = act.get_mut(secret) {
@@ -96,6 +115,7 @@ impl Store {
                 ));
             }
         }
+        hide(&mut act, typed);
         self.note("acts", json!({"app": app, "act": act, "outcome": outcome}));
     }
 
@@ -130,6 +150,22 @@ impl Store {
         if let Ok(mut out) = out {
             let _ = writeln!(out, "{what}");
         }
+    }
+}
+
+fn hide(told: &mut Value, typed: &[String]) {
+    match told {
+        Value::String(text) => {
+            for typed in typed.iter().filter(|t| !t.trim().is_empty()) {
+                *text = text.replace(typed.as_str(), "…");
+            }
+        }
+        Value::Array(all) => all.iter_mut().for_each(|v| hide(v, typed)),
+        Value::Object(map) => map
+            .iter_mut()
+            .filter(|(key, _)| *key != "act")
+            .for_each(|(_, v)| hide(v, typed)),
+        _ => {}
     }
 }
 
@@ -194,9 +230,24 @@ mod tests {
     fn what_was_written_is_not_in_the_log() {
         let store = store("log");
         let act = serde_json::from_value(json!({"act":"set","part":"Name","to":"my secret"}));
-        store.note_act("app", &act.unwrap(), "changed");
+        store.note_act("app", &act.unwrap(), "changed", &[]);
+        let act = serde_json::from_value(json!({"act":"press","part":"Remove my secret"}));
+        store.note_act("app", &act.unwrap(), "changed", &["my secret".into()]);
         let log = fs::read_to_string(store.0.join("acts.jsonl")).unwrap();
+        assert!(log.contains("Remove …") && log.contains("\"press\""));
         assert!(log.contains("(9 letters)") && !log.contains("my secret"));
+        fs::remove_dir_all(&store.0).unwrap();
+    }
+
+    #[test]
+    fn a_picture_of_a_program_that_is_gone_is_taken_away() {
+        let store = store("moment");
+        let gone = store.0.join("moment-99999999.png");
+        let mine = store.scratch("png");
+        fs::write(&gone, "x").unwrap();
+        fs::write(&mine, "x").unwrap();
+        let store = Store::at(store.0).unwrap();
+        assert!(!gone.exists() && mine.exists());
         fs::remove_dir_all(&store.0).unwrap();
     }
 }

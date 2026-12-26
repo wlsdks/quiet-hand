@@ -102,7 +102,11 @@ impl Hand {
 
     /// Makes a way of what was done.
     pub fn keep_way(&mut self, keep: &Keep) -> Result<Way, Stop> {
-        let from = keep.from.unwrap_or(self.forgotten + 1);
+        let known = self.forgotten + 1;
+        if known > 1 && keep.from.is_none() && keep.steps.is_empty() {
+            return Err(Stop::Forgotten { known });
+        }
+        let from = keep.from.unwrap_or(known);
         let first = from.checked_sub(self.forgotten + 1);
         let first = first.ok_or(Stop::NoSuchStep { step: from })?;
         let look = self.look().map_err(|r| refused(0, &r))?;
@@ -149,9 +153,6 @@ impl Hand {
             came_forward: false,
             took_ms: 0,
         };
-        // What is gone well counts as done now. If the way stops, the rest can be found
-        // by hand and all of it kept again: so a way learns.
-        self.forget_steps();
         went.ended = match self.go_all(way, with, &mut went) {
             Ok(ended) => ended,
             Err(stop) => Ended::Stopped(stop),
@@ -178,6 +179,9 @@ impl Hand {
         if way.proof.iter().all(|p| way::proven(&look, p)) {
             return Ok(Ended::AlreadySo);
         }
+        // What goes well counts as done from here on. If the way stops, the rest can be
+        // found by hand and all of it kept again: so a way learns.
+        self.forget_steps();
         for (n, step) in way.steps.iter().enumerate() {
             if self.halt.load(Ordering::Relaxed) {
                 return Err(Stop::Halted { step: n + 1 });

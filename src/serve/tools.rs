@@ -13,8 +13,8 @@ use std::{
 };
 
 use quiet_hand::{
-    Act, App, Asked, Ended, Hand, Keep, Outcome, Part, Refusal, Report, Way, as_text, open,
-    picture, report_as_text, running, wake,
+    Act, App, Asked, Ended, Hand, Keep, Outcome, Pictured, Refusal, Report, Way, as_text, open,
+    picture, pictured, report_as_text, running_in_sight, wake,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -33,15 +33,14 @@ const LONGEST_SIDE: &str = "1400";
 const MOST_WAYS_TOLD: usize = 40;
 /// The acts that can go together. A point of a picture needs a picture before it.
 const TOGETHER: [&str; 7] = ["press", "set", "append", "mark", "menu", "offer", "key"];
-/// More parts than these gone at once are another page.
-const MOST_GONE: usize = 3;
+const MOST_TYPED: usize = 50;
 const OPENS_WITHIN: Duration = Duration::from_secs(15);
 
 struct AtWork {
     app: App,
     hand: Hand,
-    /// Points of the window for one pixel of the picture taken last.
-    scale: Option<f64>,
+    /// The window of the picture taken last, and its points for one pixel.
+    seen: Option<(Pictured, f64)>,
 }
 
 pub struct MacApps {
@@ -50,6 +49,8 @@ pub struct MacApps {
     halt: Arc<AtomicBool>,
     may_borrow_the_front: bool,
     at_work: HashMap<i32, AtWork>,
+    /// What was typed of late, to keep it out of the log.
+    typed: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -79,6 +80,7 @@ impl MacApps {
             halt,
             may_borrow_the_front,
             at_work: HashMap::new(),
+            typed: Vec::new(),
         }
     }
 
@@ -86,7 +88,8 @@ impl MacApps {
     pub fn wake_the_open_ones(&self) {
         let allowed = self.allowed.clone();
         std::thread::spawn(move || {
-            let open = allowed.names().iter().map(|n| allowed.app(Some(n)));
+            let names = allowed.names();
+            let open = names.iter().map(|n| allowed.app(Some(n)));
             open.flatten().for_each(|app| wake(app.pid));
         });
     }
@@ -104,8 +107,8 @@ impl MacApps {
             let mut hand = Hand::on(pid).map_err(|r| in_words(&r))?;
             hand.halt = Arc::clone(&self.halt);
             hand.may_borrow_the_front = self.may_borrow_the_front;
-            let scale = None;
-            self.at_work.insert(pid, AtWork { app, hand, scale });
+            let seen = None;
+            self.at_work.insert(pid, AtWork { app, hand, seen });
         }
         self.at_work
             .get_mut(&pid)
@@ -136,7 +139,7 @@ impl MacApps {
             } else if self.halt.load(Ordering::Relaxed) {
                 Err("called off".into())
             } else {
-                self.act(name, asked, act)
+                self.act(name, asked, act, n > 0)
             };
             let left = acts.len() - n - 1;
             match done {
@@ -168,10 +171,16 @@ impl MacApps {
         name: &str,
         asked: Option<&str>,
         mut said: Value,
+        in_a_row: bool,
     ) -> Result<(String, bool), String> {
         let at_work = self.hand(asked)?;
         if name == "press_at" {
-            let scale = at_work.scale.ok_or("take a picture of this app first")?;
+            let (window, scale) = at_work.seen.ok_or("take a picture of this app first")?;
+            if pictured(at_work.app.pid) != Some(window) {
+                return Err(
+                    "the window is not the one of the picture any more; take a new one".into(),
+                );
+            }
             for side in ["x", "y"] {
                 let at = said[side].as_f64().ok_or("x and y are numbers")?;
                 said[side] = (at * scale).into();
@@ -179,23 +188,27 @@ impl MacApps {
         }
         said["act"] = name.into();
         let act: Act = serde_json::from_value(said).map_err(|e| e.to_string())?;
+        at_work.hand.wary = in_a_row;
         let done = at_work.hand.act(&act);
+        let step = at_work.hand.steps().last().map_or(0, |(n, _)| *n);
         let app = at_work.app.bundle_id.clone();
+        if let Some(text) = json!(act)["to"].as_str().or(json!(act)["text"].as_str()) {
+            self.typed.insert(0, text.to_owned());
+            self.typed.truncate(MOST_TYPED);
+        }
         let outcome = match &done {
             Ok(report) => json!(report.outcome),
             Err(refusal) => json!(refusal)["refused"].clone(),
         };
-        self.store
-            .note_act(&app, &act, outcome.as_str().unwrap_or_default());
-        let at_work = self.hand(asked)?;
+        let outcome = outcome.as_str().unwrap_or_default();
+        self.store.note_act(&app, &act, outcome, &self.typed);
+        // The app may have closed its window or ended by this very act. So nothing is
+        // asked of it any more.
         match done {
-            Ok(report) => {
-                let step = at_work.hand.steps().last().map_or(0, |(n, _)| *n);
-                Ok((
-                    format!("step {step}: {}", told(&report)),
-                    went_well(&report),
-                ))
-            }
+            Ok(report) => Ok((
+                format!("step {step}: {}", told(&report)),
+                went_well(&report),
+            )),
             Err(Refusal::NoSuchOption {
                 options,
                 switched_off,
@@ -218,7 +231,7 @@ impl MacApps {
             "no picture: macOS gives one only with the permission to record the screen, and only of a window"
                 .to_owned()
         });
-        let small = taken.and_then(|(wide, _)| {
+        let small = taken.and_then(|window| {
             sips(
                 &["-Z", LONGEST_SIDE, "-s", "format", "jpeg"],
                 &[&png, &jpeg],
@@ -226,13 +239,17 @@ impl MacApps {
             let told = sips(&["-g", "pixelWidth"], &[&jpeg])?;
             let pixels: Option<f64> = told.split_whitespace().last().and_then(|n| n.parse().ok());
             let pixels = pixels.filter(|p| *p > 0.0).ok_or("no picture")?;
-            Ok((wide / pixels, fs::read(&jpeg).map_err(|e| e.to_string())?))
+            Ok((
+                window,
+                window.width / pixels,
+                fs::read(&jpeg).map_err(|e| e.to_string())?,
+            ))
         });
         // Whatever came of it, no picture of the person's window stays behind.
         let _ = fs::remove_file(&png);
         let _ = fs::remove_file(&jpeg);
-        let (scale, bytes) = small?;
-        at_work.scale = Some(scale);
+        let (window, scale, bytes) = small?;
+        at_work.seen = Some((window, scale));
         Ok(Answer {
             content: json!({"type": "image", "data": base64(&bytes), "mimeType": "image/jpeg"}),
             failed: false,
@@ -245,9 +262,9 @@ impl MacApps {
             Err(Closed::NotRunning { .. }) => {}
             Err(closed) => return Err(closed.to_string()),
         }
-        let name = self.allowed.name(asked).map_err(|c| c.to_string())?;
-        if !open(name) {
-            return Err(format!("macOS found no app {name:?}"));
+        let id = self.allowed.to_open(asked).map_err(|c| c.to_string())?;
+        if !open(id) {
+            return Err(format!("macOS could not open {id}"));
         }
         let started = Instant::now();
         loop {
@@ -319,9 +336,9 @@ impl MacApps {
             .way(&name)
             .map_err(|_| format!("no way {name:?} is kept; call ways"))?;
         // The way names its app. Only an allowed one is taken.
-        let names = self.allowed.names().iter();
-        let open = names.filter_map(|n| self.allowed.app(Some(n)).ok());
-        let Some(app) = open.into_iter().find(|a| a.bundle_id == way.app) else {
+        let names = self.allowed.names();
+        let open = names.iter().filter_map(|n| self.allowed.app(Some(n)).ok());
+        let Some(app) = { open }.find(|a| a.bundle_id == way.app) else {
             let app = &way.app;
             return Err(format!(
                 "{app} is not open or not allowed; see apps, then open_app"
@@ -356,7 +373,11 @@ impl Tools for MacApps {
     }
 
     fn list(&self) -> Value {
-        list(self.allowed.names())
+        list(&self.allowed.names())
+    }
+
+    fn rest(&mut self) {
+        self.at_work.values_mut().for_each(|w| w.hand.rest());
     }
 
     fn call(&mut self, name: &str, mut said: Value) -> Option<Answer> {
@@ -381,7 +402,9 @@ impl Tools for MacApps {
             "ways" => self.told_ways().map(Answer::text),
             "acts" => self.acts(app, said),
             "go_way" => self.go_way(said),
-            act => self.act(act, app, said).map(|(told, _)| Answer::text(told)),
+            act => self
+                .act(act, app, said, false)
+                .map(|(told, _)| Answer::text(told)),
         };
         Some(answer.unwrap_or_else(|refused| Answer::failed(format!("refused: {refused}"))))
     }
@@ -406,23 +429,13 @@ fn told_steps(hand: &Hand) -> String {
 /// Whether the next act may follow without a thought. To stop once too often costs a
 /// question; to go on once too often can press "Remove" in a dialog nobody has read.
 fn went_well(report: &Report) -> bool {
+    let focus = report.focus.as_ref().map(|p| p.id);
     let as_meant = match report.asked {
         Asked::So => true,
         Asked::NoEnd => report.outcome == Outcome::Changed,
         Asked::NotSo { .. } | Asked::Unknown => false,
     };
-    as_meant && !report.still_changing && !came_up(report)
-}
-
-/// A window, or what a page draws like one: it takes the focus to itself, or what was
-/// there before cannot be reached any more.
-fn came_up(report: &Report) -> bool {
-    let new = &report.change.new;
-    let window = |p: &Part| matches!(p.role.as_str(), "Window" | "Sheet" | "Dialog");
-    let focus = report.focus.as_ref();
-    new.iter().any(window)
-        || focus.is_some_and(|f| new.iter().any(|p| p.id == f.id))
-        || report.change.gone.len() > MOST_GONE
+    as_meant && !report.still_changing && !report.change.takes_over(focus)
 }
 
 fn told(report: &Report) -> String {
@@ -610,6 +623,7 @@ fn shelf() -> Vec<(&'static str, bool, &'static str, Value)> {
             "steps": {"type": "array", "items": {"type": "integer"}, "description": "the numbers of the steps that were needed, without detours"},
             "shows": {"type": "array", "items": part(), "description": "what the app shows now and did not before, and what proves the goal"},
             "gone?": {"type": "array", "items": text(), "description": "texts that are no longer there"},
+            "everywhere?": {"type": "array", "items": text(), "description": "blanks whose value is meant in every step where it was typed; needed only if keep_way asks for it"},
             "blanks?": {"type": "object", "additionalProperties": text(), "description": "what will be another value next time: a name for it and the value of this time"}}),
         ),
     ]
@@ -643,7 +657,7 @@ fn list(allowed: &[String]) -> Value {
 
 /// For the person: what is open, by the names that `--app` takes.
 pub fn open_apps() -> String {
-    let mut lines: Vec<String> = running()
+    let mut lines: Vec<String> = running_in_sight()
         .into_iter()
         .filter(|app| !super::allowed::never(&app.bundle_id))
         .map(|app| format!("{}  ({})", app.name, app.bundle_id))
@@ -656,7 +670,7 @@ pub fn open_apps() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use quiet_hand::Change;
+    use quiet_hand::{Change, Part};
 
     #[test]
     fn bytes_become_letters() {

@@ -5,10 +5,11 @@
 use std::{
     io::{BufRead, Write},
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicBool, Ordering},
         mpsc,
     },
+    time::Duration,
 };
 
 use serde_json::{Value, json};
@@ -20,6 +21,10 @@ const SERVER: &str = "io.modelcontextprotocol/serverInfo";
 /// The tools are the same as long as the program runs.
 const GOOD_FOR_MS: u64 = 3_600_000;
 
+/// So long without a request, and the apps are left as they were found.
+const RESTS_AFTER: Duration = Duration::from_secs(60);
+
+const NOT_JSON: i64 = -32700;
 const NO_SUCH_METHOD: i64 = -32601;
 const BAD_REQUEST: i64 = -32602;
 const NOT_THIS_VERSION: i64 = -32022;
@@ -50,65 +55,164 @@ pub trait Tools {
     fn list(&self) -> Value;
     /// `None` if there is no such tool.
     fn call(&mut self, name: &str, arguments: Value) -> Option<Answer>;
+    /// Nothing was asked for a while.
+    fn rest(&mut self) {}
 }
 
-/// Serves until the client closes the input. `halt` is set while a call that the client
-/// has given up is still at work.
+enum Line {
+    Said(Value),
+    Broken(String),
+    End,
+}
+
+#[derive(Default)]
+struct State {
+    /// Nobody listens any more, so nothing more shall be pressed.
+    closed: bool,
+    at_work: Option<Value>,
+    given_up: Vec<Value>,
+}
+
+/// What comes in while a request is at work: other requests, a request given up, the end.
+pub struct Door {
+    halt: Arc<AtomicBool>,
+    state: Mutex<State>,
+    send: mpsc::Sender<Line>,
+}
+
+impl Door {
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Ends the service. The act at work is brought to its end and no other begins.
+    pub fn close(&self) {
+        self.state().closed = true;
+        self.halt.store(true, Ordering::Relaxed);
+        let _ = self.send.send(Line::End);
+    }
+
+    fn give_up(&self, id: Value) {
+        let mut state = self.state();
+        if state.at_work.as_ref() == Some(&id) {
+            self.halt.store(true, Ordering::Relaxed);
+        }
+        state.given_up.push(id);
+    }
+
+    /// False if it was given up before its turn.
+    fn begin(&self, id: &Value) -> bool {
+        let mut state = self.state();
+        state.at_work = Some(id.clone());
+        !forget(&mut state, id)
+    }
+
+    /// False if it was given up meanwhile; then nobody waits for the answer.
+    fn end(&self, id: &Value) -> bool {
+        let mut state = self.state();
+        state.at_work = None;
+        let given_up = forget(&mut state, id);
+        if given_up {
+            self.halt.store(state.closed, Ordering::Relaxed);
+        }
+        !given_up
+    }
+
+    fn listen(&self, mut input: impl BufRead) {
+        let mut line = Vec::new();
+        while input.read_until(b'\n', &mut line).is_ok_and(|n| n > 0) {
+            if !line.trim_ascii().is_empty() {
+                let said = match serde_json::from_slice(&line) {
+                    Ok(message) => self.hear(message),
+                    Err(error) => Some(Line::Broken(error.to_string())),
+                };
+                if said.is_some_and(|s| self.send.send(s).is_err()) {
+                    return;
+                }
+            }
+            line.clear();
+        }
+        self.close();
+    }
+
+    fn hear(&self, mut message: Value) -> Option<Line> {
+        if message["method"] == "notifications/cancelled" {
+            self.give_up(message["params"]["requestId"].take());
+            return None;
+        }
+        Some(Line::Said(message))
+    }
+}
+
+fn forget(state: &mut State, id: &Value) -> bool {
+    let known = state.given_up.len();
+    state.given_up.retain(|gone| gone != id);
+    state.given_up.len() < known
+}
+
+/// Opens the door. `halt` is set while a call that the client has given up is still at
+/// work, and for good once nobody listens.
+pub fn door(halt: &Arc<AtomicBool>) -> (Arc<Door>, Requests) {
+    let (send, requests) = mpsc::channel();
+    let door = Door {
+        halt: Arc::clone(halt),
+        state: Mutex::default(),
+        send,
+    };
+    (Arc::new(door), Requests(requests))
+}
+
+pub struct Requests(mpsc::Receiver<Line>);
+
+/// Serves until the client closes the input or the door is closed.
 pub fn serve(
     tools: &mut impl Tools,
-    halt: &Arc<AtomicBool>,
+    door: &Arc<Door>,
+    Requests(requests): Requests,
     input: impl BufRead + Send + 'static,
     mut out: impl Write,
 ) {
-    let (send, requests) = mpsc::channel::<Value>();
-    // The request at work, and those that were given up before their turn.
-    let at_work: Arc<Mutex<(Option<Value>, Vec<Value>)>> = Arc::default();
-    let (watched, stop) = (Arc::clone(&at_work), Arc::clone(halt));
-    std::thread::spawn(move || {
-        for line in input.lines().map_while(Result::ok) {
-            let message = serde_json::from_str(&line).unwrap_or(Value::Null);
-            if message["method"] == "notifications/cancelled" {
-                let id = message["params"]["requestId"].clone();
-                let mut at_work = watched.lock().unwrap_or_else(|e| e.into_inner());
-                if at_work.0.as_ref() == Some(&id) {
-                    stop.store(true, Ordering::Relaxed);
-                }
-                at_work.1.push(id);
-            } else if send.send(message).is_err() {
-                return;
+    let listening = Arc::clone(door);
+    std::thread::spawn(move || listening.listen(input));
+    loop {
+        let answer = match requests.recv_timeout(RESTS_AFTER) {
+            Ok(Line::Said(Value::Array(all))) => {
+                // Some older clients send several at once.
+                let answers = all.iter().filter_map(|m| answer_one(tools, door, m));
+                let answers: Vec<Value> = answers.collect();
+                (!answers.is_empty()).then(|| answers.into())
             }
-        }
-        // Nobody listens any more, so nothing more shall be pressed.
-        stop.store(true, Ordering::Relaxed);
-    });
-    let given_up = |id: &Value, next: Option<Value>| {
-        let mut at_work = at_work.lock().unwrap_or_else(|e| e.into_inner());
-        at_work.0 = next;
-        let known = at_work.1.len();
-        at_work.1.retain(|gone| gone != id);
-        at_work.1.len() < known
-    };
-    for message in requests {
-        let Some(id) = message.get("id").cloned() else {
-            continue;
+            Ok(Line::Said(message)) => answer_one(tools, door, &message),
+            Ok(Line::Broken(why)) => {
+                let mut answer = error(NOT_JSON, &why);
+                answer["jsonrpc"] = "2.0".into();
+                answer["id"] = Value::Null;
+                Some(answer)
+            }
+            Ok(Line::End) | Err(mpsc::RecvTimeoutError::Disconnected) => return,
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                tools.rest();
+                None
+            }
         };
-        if given_up(&id, Some(id.clone())) {
-            continue;
-        }
-        let mut answer = answer(tools, &message);
-        if given_up(&id, None) {
-            halt.store(false, Ordering::Relaxed);
-            continue;
-        }
-        answer["jsonrpc"] = "2.0".into();
-        answer["id"] = id;
-        if writeln!(out, "{answer}")
-            .and_then(|()| out.flush())
-            .is_err()
+        if let Some(answer) = answer
+            && writeln!(out, "{answer}")
+                .and_then(|()| out.flush())
+                .is_err()
         {
             return;
         }
     }
+}
+
+fn answer_one(tools: &mut impl Tools, door: &Door, message: &Value) -> Option<Value> {
+    let id = message.get("id")?;
+    let mut answer = door.begin(id).then(|| answer(tools, message));
+    answer = answer.filter(|_| door.end(id));
+    let mut answer = answer?;
+    answer["jsonrpc"] = "2.0".into();
+    answer["id"] = id.clone();
+    Some(answer)
 }
 
 fn answer(tools: &mut impl Tools, message: &Value) -> Value {
@@ -178,15 +282,52 @@ mod tests {
             (name == "echo").then(|| Answer::text(arguments["say"].as_str().unwrap_or_default()))
         }
     }
-    fn answers(requests: &[Value]) -> Vec<Value> {
-        let input: String = requests.iter().map(|r| format!("{r}\n")).collect();
+    fn all(input: impl Into<Vec<u8>>) -> Vec<Value> {
+        let halt = Arc::default();
+        let (door, requests) = door(&halt);
         let mut out = Vec::new();
-        serve(&mut Echo, &Arc::default(), Cursor::new(input), &mut out);
+        serve(
+            &mut Echo,
+            &door,
+            requests,
+            Cursor::new(input.into()),
+            &mut out,
+        );
         let lines = String::from_utf8(out).unwrap();
         lines
             .lines()
             .map(|l| serde_json::from_str(l).unwrap())
             .collect()
+    }
+    fn answers(requests: &[Value]) -> Vec<Value> {
+        all(requests
+            .iter()
+            .map(|r| format!("{r}\n"))
+            .collect::<String>())
+    }
+
+    #[test]
+    fn what_cannot_be_read_is_answered_and_ends_nothing() {
+        let mut input = b"{broken\n\xff\xfe\n\n".to_vec();
+        input.extend(b"[{\"id\":1,\"method\":\"ping\"},{\"id\":2,\"method\":\"ping\"}]\n");
+        let got = all(input);
+        assert_eq!(got[0]["error"]["code"], NOT_JSON);
+        assert_eq!(got[1]["error"]["code"], NOT_JSON);
+        assert_eq!(got[2].as_array().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn a_request_given_up_does_not_open_a_closed_door_again() {
+        let halt = Arc::default();
+        let (door, _requests) = door(&halt);
+        let (a, b) = (json!("a"), json!("b"));
+        assert!(door.begin(&a));
+        door.give_up(a.clone());
+        door.close();
+        assert!(!door.end(&a));
+        assert!(halt.load(Ordering::Relaxed));
+        door.give_up(b.clone());
+        assert!(!door.begin(&b));
     }
 
     #[test]

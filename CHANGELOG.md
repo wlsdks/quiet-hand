@@ -12,4 +12,4 @@ The first release.
 - A task that worked is kept as a way and goes again without a model, with each step checked and a proof at the end.
 - A way that stops because the app has changed is finished by the model and kept anew. The one before is put aside.
 - Several acts go in one call and stop where something comes up.
-- Each act is noted in a file for the person, without what was typed.
+- Each act is noted in a file for the person, with the length of what was typed instead of the text.

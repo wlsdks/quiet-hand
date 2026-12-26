@@ -14,6 +14,8 @@ quiet-hand --version
 
 #[cfg(target_os = "macos")]
 fn main() -> std::process::ExitCode {
+    use std::sync::Arc;
+
     use serve::{allowed::Allowed, lines, mcp, store::Store, tools};
 
     let mut borrow = false;
@@ -36,16 +38,15 @@ fn main() -> std::process::ExitCode {
                 Ok(store) => store,
                 Err(error) => return failed(&format!("the folder for the ways: {error}")),
             };
-            let halt = std::sync::Arc::default();
-            let mut tools = tools::MacApps::new(
-                Allowed::new(apps),
-                store,
-                std::sync::Arc::clone(&halt),
-                borrow,
-            );
+            let halt = Arc::default();
+            let (door, requests) = mcp::door(&halt);
+            let closing = Arc::clone(&door);
+            on_a_signal(move || closing.close());
+            let apps = Allowed::new(apps).pinned();
+            let mut tools = tools::MacApps::new(apps, store, halt, borrow);
             tools.wake_the_open_ones();
             let input = std::io::BufReader::new(std::io::stdin());
-            mcp::serve(&mut tools, &halt, input, std::io::stdout());
+            mcp::serve(&mut tools, &door, requests, input, std::io::stdout());
         }
         ["apps"] => println!("{}", tools::open_apps()),
         ["--version" | "-V"] => println!("quiet-hand {}", env!("CARGO_PKG_VERSION")),
@@ -63,6 +64,28 @@ fn main() -> std::process::ExitCode {
         _ => return wrong("say what to do"),
     }
     0.into()
+}
+
+/// Asked to end, the program puts windows back first. Call it before any thread starts:
+/// they all take over which signals wait for this one.
+#[cfg(target_os = "macos")]
+fn on_a_signal(end: impl FnOnce() + Send + 'static) {
+    // Plain C calls on a set that lives as long as they do.
+    let signals = unsafe {
+        let mut signals = std::mem::zeroed::<libc::sigset_t>();
+        libc::sigemptyset(&raw mut signals);
+        for signal in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] {
+            libc::sigaddset(&raw mut signals, signal);
+        }
+        libc::pthread_sigmask(libc::SIG_BLOCK, &raw const signals, std::ptr::null_mut());
+        signals
+    };
+    std::thread::spawn(move || {
+        let mut signal = 0;
+        if unsafe { libc::sigwait(&raw const signals, &raw mut signal) } == 0 {
+            end();
+        }
+    });
 }
 
 #[cfg(target_os = "macos")]

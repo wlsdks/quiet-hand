@@ -18,9 +18,7 @@ pub fn serve(pid: i32, mut hand: Hand) {
             Ok(v) if v.get("picture").is_some() => {
                 let file = v["picture"].as_str().unwrap_or_default();
                 match quiet_hand::picture(pid, std::path::Path::new(file)) {
-                    Ok((width, height)) => {
-                        json!({"picture": file, "width": width, "height": height})
-                    }
+                    Ok(of) => json!({"picture": file, "width": of.width, "height": of.height}),
                     Err(refusal) => said(&refusal),
                 }
             }

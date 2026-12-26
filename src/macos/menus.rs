@@ -98,6 +98,8 @@ impl Hand {
         element: &Element,
         known: &HashSet<u32>,
     ) -> Result<(Look, Vec<Part>), Refusal> {
+        // The window is not the key one afterwards.
+        self.menu_was_open = true;
         for _ in 0..2 {
             self.press(part, element)?;
             let started = Instant::now();
