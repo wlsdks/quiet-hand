@@ -14,8 +14,9 @@ const MOST_WORDS: usize = 12;
 const MOST_NEW: usize = 14;
 const OPEN: &str = "{{";
 const CLOSE: &str = "}}";
-/// A shorter value stands for a blank only where it is the whole text.
-const SHORTEST_INSIDE: usize = 3;
+/// A value this long is found inside a text too. A shorter one, such as "a", stands in
+/// too many texts that have nothing to do with it.
+const LONG_ENOUGH: usize = 3;
 
 /// How a part is known again.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -517,10 +518,8 @@ impl Way {
             change_texts(&mut way, &mut |text| {
                 let new = if text == value {
                     blank.clone()
-                } else if value.chars().count() >= SHORTEST_INSIDE {
-                    outside_blanks(text, |t| t.replace(value.as_str(), &blank))
                 } else {
-                    return;
+                    outside_blanks(text, |t| put_inside(t, value, &blank))
                 };
                 found |= new != *text;
                 *text = new;
@@ -575,6 +574,29 @@ fn fill(text: &str, with: &BTreeMap<String, String>) -> String {
         rest = behind;
     }
     out + rest
+}
+
+/// Puts the blank where the value stands. A short one has to be a word by itself, and a
+/// number is not taken for one: "2" stands in "2 of 3" by chance.
+fn put_inside(text: &str, value: &str, blank: &str) -> String {
+    // A Korean, Chinese or Japanese letter says as much as two others: "톱날" is a word.
+    let says = |c: char| 1 + usize::from(c >= '\u{1100}');
+    if value.chars().map(says).sum::<usize>() >= LONG_ENOUGH {
+        return text.replace(value, blank);
+    }
+    let mut out = String::new();
+    let mut from = 0;
+    for (at, _) in text.match_indices(value) {
+        let end = at + value.len();
+        let inside = |c: Option<char>| c.is_some_and(char::is_alphanumeric);
+        let word = !inside(text[..at].chars().next_back()) && !inside(text[end..].chars().next());
+        if word && value.chars().any(char::is_alphabetic) {
+            out.push_str(&text[from..at]);
+            out.push_str(blank);
+            from = end;
+        }
+    }
+    out + &text[from..]
 }
 
 /// Changes a text but for the blanks that stand in it already.
@@ -657,7 +679,10 @@ impl std::fmt::Display for Stop {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let called = |m: &Mark| {
             let name = m.text.as_ref().unwrap_or(&m.name);
-            format!("{} {name:?} (beside it: {:?})", m.role, m.words)
+            match &m.words[..] {
+                [] => format!("{} {name:?}", m.role),
+                words => format!("{} {name:?} (beside it: {words:?})", m.role),
+            }
         };
         match self {
             Self::NoSuchStep { step } => write!(f, "there is no step {step}"),
@@ -960,5 +985,17 @@ mod tests {
         let way = way("Saw");
         let file = serde_json::to_string(&way).unwrap();
         assert_eq!(serde_json::from_str::<Way>(&file).unwrap(), way);
+    }
+
+    #[test]
+    fn a_short_value_is_found_as_a_word() {
+        let put = |text, value| put_inside(text, value, "_");
+        assert_eq!(put("Remove 톱날", "톱날"), "Remove _");
+        assert_eq!(put("톱날을 지울까요?", "톱날"), "_을 지울까요?");
+        assert_eq!(put("Remove PC, not PCs", "PC"), "Remove _, not PCs");
+        assert_eq!(put("a cat", "a"), "_ cat");
+        assert_eq!(put("톱 하나, 톱니", "톱"), "_ 하나, 톱니");
+        assert_eq!(put("2 of 3", "2"), "2 of 3");
+        assert_eq!(put("Hammers", "Hammer"), "_s");
     }
 }

@@ -153,40 +153,54 @@ fn a_way_that_stops_is_learned_anew() {
 
     let app = room.app(&[]);
     hand.wait_for("Remove all");
-    hand.call("set", json!({"part": "Name", "to": "Hammer"}))
-        .unwrap();
-    hand.call("press", json!({"part": "Add"})).unwrap();
-    hand.call("press", json!({"part": "Save"})).unwrap();
-    let keep = |tool: &str| {
-        json!({"name": "공구 더하기", "goal": "add a tool and save", "steps": [1, 2, 3],
+    let acts = json!({"acts": [
+        {"act": "set", "part": "Name", "to": "렌치"},
+        {"act": "press", "part": "Add"},
+        {"act": "press", "part": "Save"}]});
+    let done = hand.call("acts", acts).unwrap();
+    assert!(
+        done.contains("step 1:") && done.contains("step 3:"),
+        "{done}"
+    );
+    let keep = |tool: &str, steps: [usize; 3]| {
+        json!({"name": "공구 더하기", "goal": "add a tool and save", "steps": steps,
             "shows": [format!("Remove {tool}"), "Saved 4"], "blanks": {"tool": tool}})
     };
-    println!("{}", hand.call("steps", json!({})).unwrap());
-    println!("{}", hand.call("keep_way", keep("Hammer")).unwrap());
+    println!(
+        "{}",
+        hand.call("keep_way", keep("렌치", [1, 2, 3])).unwrap()
+    );
     drop(app);
 
     // The next version of the app calls the button something else.
     let app = room.app(&[(">Add</button>", ">Append</button>")]);
     hand.wait_for("Remove all");
     let go = |tool: &str| json!({"name": "공구 더하기", "with": {"tool": tool}});
-    let stopped = hand.call("go_way", go("Chisel")).unwrap_err();
+    let stopped = hand.call("go_way", go("톱")).unwrap_err();
     println!("{stopped}");
     assert!(stopped.contains("stopped after 1 of 3 steps"));
     assert!(room.saved().is_empty());
+    // The answer holds the look, so that nobody has to ask for it.
+    assert!(stopped.contains("\"Append\""));
+    // A window that comes up ends a row of acts before the next one.
+    let acts = json!({"acts": [{"act": "press", "part": "Remove all"}, {"act": "press", "part": "Remove"}]});
+    let asks = hand.call("acts", acts).unwrap();
+    assert!(asks.contains("1 acts not done"), "{asks}");
+    hand.call("press", json!({"part": "Cancel"})).unwrap();
 
     hand.call("press", json!({"part": "Append"})).unwrap();
     hand.call("press", json!({"part": "Save"})).unwrap();
     println!("{}", hand.call("steps", json!({})).unwrap());
-    let kept = hand.call("keep_way", keep("Chisel")).unwrap();
+    let kept = hand.call("keep_way", keep("톱", [1, 4, 5])).unwrap();
     assert!(kept.contains("put aside"), "{kept}");
     drop(app);
 
     let _app = room.app(&[(">Add</button>", ">Append</button>")]);
     hand.wait_for("Remove all");
     let started = Instant::now();
-    println!("{}", hand.call("go_way", go("Plane")).unwrap());
+    println!("{}", hand.call("go_way", go("줄자")).unwrap());
     println!("the way learned anew: {} ms", started.elapsed().as_millis());
-    assert!(room.saved().contains(&"Plane".into()));
+    assert!(room.saved().contains(&"줄자".into()));
 
     let picture = hand.ask("tools/call", &json!({"name": "picture", "arguments": {}}));
     println!("picture: {}", picture["result"]["content"][0]["type"]);
@@ -197,7 +211,7 @@ fn a_way_that_stops_is_learned_anew() {
         .collect();
     assert!(left.is_empty(), "{left:?}");
     let log = fs::read_to_string(room.0.join("acts.jsonl")).unwrap();
-    assert!(!log.contains("Hammer"), "{log}");
+    assert!(!log.contains("렌치"), "{log}");
 }
 
 /// No permission is needed for this: nothing is reached.

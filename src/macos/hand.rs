@@ -529,7 +529,7 @@ impl Hand {
         };
         let flag = |i: usize| got.get(i).and_then(|v| ax::flag(v));
         let role = text(ROLE).unwrap_or_default();
-        let role = role.strip_prefix("AX").unwrap_or(&role).to_owned();
+        let role = role.trim_prefix("AX").to_owned();
         let secret = text(SUBROLE).as_deref() == Some("AXSecureTextField");
         let value = (!secret && holds_a_value(&role))
             .then(|| {
@@ -899,6 +899,16 @@ pub(super) fn sent(result: Result<(), AXError>) -> Result<(), Refusal> {
         // The app is busy with what the press opened. The next look tells.
         Ok(()) | Err(AXError::CannotComplete) => Ok(()),
         Err(error) => Err(ax::refusal(error)),
+    }
+}
+
+/// Looks once for nobody, so that the app has its page ready when it is needed.
+/// Chromium takes about two seconds for that, once, and begins with the first look.
+/// No window is moved.
+pub fn wake(pid: i32) {
+    if let Ok(mut hand) = Hand::on(pid) {
+        hand.may_move_the_window = false;
+        let _ = hand.look();
     }
 }
 

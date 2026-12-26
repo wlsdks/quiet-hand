@@ -19,4 +19,4 @@ pub use text::{as_text, change_as_text, report_as_text};
 pub use way::{Keep, Mark, Proof, Step, Stop, Way};
 
 #[cfg(target_os = "macos")]
-pub use macos::{App, Ended, Hand, Permission, Went, open, permission, picture, running};
+pub use macos::{App, Ended, Hand, Permission, Went, open, permission, picture, running, wake};

@@ -43,6 +43,7 @@ fn main() -> std::process::ExitCode {
                 std::sync::Arc::clone(&halt),
                 borrow,
             );
+            tools.wake_the_open_ones();
             let input = std::io::BufReader::new(std::io::stdin());
             mcp::serve(&mut tools, &halt, input, std::io::stdout());
         }
