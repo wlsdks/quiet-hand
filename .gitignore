@@ -1,0 +1,5 @@
+/target
+/fixtures/**/node_modules
+/fixtures/**/build
+.DS_Store
+/fixtures/tauri/gen

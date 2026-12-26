@@ -1,0 +1,6 @@
+{
+  "productName": "Sample", "version": "0.0.0", "identifier": "dev.quiet-hand.tauri-sample",
+  "build": { "frontendDist": "../web" },
+  "app": { "withGlobalTauri": true, "windows": [], "security": { "csp": null } },
+  "bundle": { "active": false }
+}

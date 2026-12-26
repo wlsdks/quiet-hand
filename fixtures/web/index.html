@@ -1,0 +1,36 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>Sample</title>
+<style>body{font:14px system-ui;margin:16px}ul{height:120px;overflow:auto}</style>
+<h1>Tools</h1>
+<label>Name <input id="name"></label> <button id="add">Add</button>
+<label>Find <input id="find" type="search"></label>
+<label>Kind <select id="kind"><option>Hand tool<option>Machine<option>Material</select></label>
+<label><input type="checkbox" id="shared"> Shared</label>
+<label>Secret <input type="password" id="secret" value="hunter2"></label>
+<div id="card" role="button" tabindex="0">Count me</div>
+<button id="ask">Remove all</button> <button id="save">Save</button> <button id="off" disabled>Send</button>
+<ul id="list"></ul><p id="note" role="status"></p>
+<dialog id="sure"><p>Remove every tool?</p><button id="cancel">Cancel</button><button id="yes">Remove</button></dialog>
+<script>
+const $ = (id) => document.getElementById(id);
+const state = { tools: ["Drill", "Saw", "Level"], kind: "Hand tool", shared: false, count: 0, saved: null, trusted: [] };
+const tell = () => (window.report ?? ((state) => __TAURI__.core.invoke("report", { state })))(JSON.stringify(state));
+function draw() {
+  $("list").replaceChildren(...state.tools.filter((t) => t.includes($("find").value)).map((t) => {
+    const li = document.createElement("li"); li.append(t + " ");
+    const b = document.createElement("button"); b.textContent = "Remove " + t;
+    b.onclick = () => { state.tools = state.tools.filter((x) => x !== t); draw(); };
+    li.append(b); return li;
+  })); tell();
+}
+addEventListener("click", (e) => { state.trusted.push([e.target.id || e.target.textContent, e.isTrusted, document.visibilityState, document.hasFocus()]); tell(); }, true);
+$("add").onclick = () => { if ($("name").value) state.tools.push($("name").value); $("name").value = ""; draw(); };
+$("find").oninput = draw;
+$("kind").onchange = () => { state.kind = $("kind").value; tell(); };
+$("shared").onchange = () => { state.shared = $("shared").checked; tell(); };
+$("card").onclick = () => { state.count++; $("card").textContent = "Counted " + state.count; tell(); };
+$("ask").onclick = () => $("sure").showModal();
+$("cancel").onclick = () => { $("sure").close(); $("note").textContent = "Kept"; tell(); };
+$("yes").onclick = () => { state.tools = []; $("sure").close(); draw(); };
+$("save").onclick = () => { state.saved = [...state.tools]; $("note").textContent = "Saved " + state.tools.length; tell(); };
+draw();
+</script>

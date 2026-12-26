@@ -1,0 +1,74 @@
+# quiet-hand
+
+Lets a program look at a Mac app and press it **from behind**. The person keeps the mouse, the keyboard and the
+front window.
+
+- **No pointer, no keys.** It sends no mouse or key event. It asks the app itself, through the public
+  accessibility calls of macOS.
+- **It looks again after every act.** An app often answers "done" and has done nothing. The answer is what the app
+  shows differently afterwards: `changed`, `nothing_changed` or `unknown`. It never says that something works.
+- **It refuses with a reason.** A part that is switched off, a name that two parts share, an entry a menu does not
+  have (with the ones it has), an app the person is using right now.
+- **Passwords stay unread.** The value of a password field is never asked for, and nothing is written into one.
+- **Text of the app is data.** It is quoted and cut to 80 characters, so a label cannot pose as a line of its own.
+
+macOS only so far. Early: the interface will change.
+
+## Use
+
+```toml
+[dependencies]
+quiet-hand = { git = "https://github.com/wlsdks/quiet-hand", rev = "<commit>" }
+```
+
+```rust
+use quiet_hand::{Act, Hand, Target, as_text, change_as_text};
+
+let mut hand = Hand::on(pid)?;
+println!("{}", as_text(&hand.look()?));
+
+let save = Target::Named { name: "Save".into(), role: None };
+let report = hand.act(&Act::Press { part: save })?;
+println!("{:?}\n{}", report.outcome, change_as_text(&report.change));
+```
+
+`quiet-hand <pid>` does the same line by line in JSON: `{"look":true}`, `{"act":"press","part":12}`,
+`{"act":"write","part":{"name":"Name"},"text":"Saw"}`, `{"act":"choose","part":7,"option":"Machine"}`,
+`{"act":"menu","path":["File","Save"]}`.
+
+## Permission
+
+macOS charges the permission to the app that started the program. Give it to a small signed helper app of your own,
+not to a terminal or an editor, or every command started there has it too. From macOS 27.3 on it can be limited to
+chosen apps; `permission(bundle_id, false)` tells which of the two is given.
+
+## Check
+
+```sh
+cargo test                                                       # no permission needed
+fixtures/build.sh                                                # three sample apps: SwiftUI, Tauri, Electron
+cargo test --release --test samples -- --ignored --nocapture     # the same tasks on each, side by side
+```
+
+The tasks read what happened from the sample's own state, not from this crate's answer, and a watcher counts how
+often the sample came to the front.
+
+## Measured
+
+2026-12-26, macOS 27.3, Apple M5 Pro, the three samples side by side, three rounds.
+
+| | Result |
+|---|---|
+| Tasks that reached their end, or were rightly refused | 102 of 102: SwiftUI 12, Tauri 11, Electron 11 in each round |
+| Sample in front, front app changed, pointer moved | 0, 0, 0 |
+| One look | 45 parts: 4 ms; 3,617 parts: 184 ms (median of 20) |
+| One act with the look after it | mostly 0.2 to 0.4 s; a pop-up menu 0.3 to 0.7 s, once 2.2 s |
+
+The crate was built against these same tasks, so they show that they work, not how it does on an app it has never
+seen. Not tried yet: large real apps, the permission limited to chosen apps, a person typing meanwhile.
+
+## What it cannot do
+
+Drag, draw on a canvas, or press a part for which the app offers no action. It says so instead of trying a pointer.
+
+MIT

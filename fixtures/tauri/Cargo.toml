@@ -1,0 +1,16 @@
+[package]
+name = "quiet-hand-tauri-sample"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[build-dependencies]
+tauri-build = "2"
+
+[dependencies]
+tauri = { version = "2", features = [] }
+
+[profile.dev]
+debug = false
