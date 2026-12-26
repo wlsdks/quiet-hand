@@ -7,8 +7,9 @@ use objc2_core_foundation::CFString;
 use super::{
     ax::{self, Element},
     hand::{BETWEEN_LOOKS, QUIET_FOR},
+    keys,
 };
-use crate::{Part, Refusal, model::NO_LETTER};
+use crate::{Key, Part, Refusal, model::NO_LETTER};
 
 pub fn takes_text(part: &Part) -> bool {
     matches!(
@@ -36,6 +37,40 @@ pub fn write(part: &Part, element: &Element, text: &str) -> Result<(), Refusal> 
         }
         if started.elapsed() > QUIET_FOR {
             return Err(Refusal::NotTaken { now });
+        }
+        sleep(BETWEEN_LOOKS);
+    }
+}
+
+/// Replaces the whole text by keys, for a field that says it takes a text and does
+/// not. Only while that very field has the focus: keys go wherever the focus is.
+pub fn write_by_keys(pid: i32, element: &Element, text: &str) -> Result<(), Refusal> {
+    give_focus(element);
+    sleep(BETWEEN_LOOKS);
+    let old = now(element);
+    let not_taken = |now: String| Err(Refusal::NotTaken { now });
+    if !has_focus(element) || (text.contains('\n') && ax::role(element) != "AXTextArea") {
+        return not_taken(old);
+    }
+    if !old.is_empty() {
+        let units = old.encode_utf16().count() as isize;
+        if ax::mark(element, 0, units).is_err() || ax::marked(element).as_deref() != Some(&*old) {
+            return not_taken(old);
+        }
+    }
+    if text.is_empty() {
+        keys::press(pid, Key::Delete)?;
+    } else {
+        keys::type_text(pid, text)?;
+    }
+    let started = Instant::now();
+    loop {
+        let now = now(element);
+        if now == text {
+            return Ok(());
+        }
+        if started.elapsed() > QUIET_FOR {
+            return not_taken(now);
         }
         sleep(BETWEEN_LOOKS);
     }
@@ -98,10 +133,12 @@ fn may_write(part: &Part, element: &Element) -> Result<(), Refusal> {
 /// it is not asked again: WebKit would drop the focus first, and a field that
 /// closes when left takes the whole page down with it.
 fn give_focus(element: &Element) {
-    let has_it = ax::value(element, "AXFocused")
-        .ok()
-        .and_then(|f| ax::flag(&f));
-    if has_it != Some(true) {
+    if !has_focus(element) {
         let _ = ax::set_true(element, "AXFocused");
     }
+}
+
+fn has_focus(element: &Element) -> bool {
+    let focus = ax::value(element, "AXFocused").ok();
+    focus.and_then(|f| ax::flag(&f)) == Some(true)
 }

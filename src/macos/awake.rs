@@ -50,7 +50,7 @@ impl Awake {
             self.tell(NSEventSubtype::ApplicationActivated);
             sleep(HEARD_WITHIN);
         }
-        click(self.pid, self.window, BESIDE);
+        click(self.pid, self.window, BESIDE, 1);
         sleep(HEARD_WITHIN);
     }
 
@@ -68,13 +68,14 @@ impl Awake {
 /// it is. `at` counts from the upper left corner of the window. This process does
 /// not know the window of another, so `NSEvent` turns the height round by the main
 /// display, and the app that gets the event takes the outcome for its window's own.
-pub fn click(pid: i32, window: isize, at: (f64, f64)) {
+pub fn click(pid: i32, window: isize, at: (f64, f64), times: isize) {
     let display = CGDisplayBounds(CGMainDisplayID()).size.height;
     let at = NSPoint::new(at.0, display - at.1);
-    for kind in [NSEventType::LeftMouseDown, NSEventType::LeftMouseUp] {
+    let kinds = [NSEventType::LeftMouseDown, NSEventType::LeftMouseUp];
+    for (nth, kind) in (1..=times).flat_map(|n| kinds.map(|k| (n, k))) {
         let now = NSProcessInfo::processInfo().systemUptime();
         let event = NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
-            kind, at, NSEventModifierFlags::empty(), now, window, None, 0, 1, 1.0,
+            kind, at, NSEventModifierFlags::empty(), now, window, None, 0, nth, 1.0,
         );
         post(pid, event.as_deref());
         sleep(HELD_FOR);

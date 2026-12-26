@@ -3,16 +3,21 @@
 Lets a program look at a Mac app and press it **from behind**. The person keeps the mouse, the keyboard and the
 front window.
 
-- **No pointer.** It sends no mouse event and never moves the pointer. It asks the app itself, through the public
-  accessibility calls of macOS. The few keys it can press (Enter, Escape, Tab, arrows and the like) go to that app
-  alone, not to what the person has in front.
-- **The front stays with the person.** If an app brings itself forward, for a dialog say, the person's app is put
-  back at once, and the answer says so (`came_forward`). Some apps take a menu command only while they are in front;
-  with `may_borrow_the_front` the app may be there for about half a second, and only while nobody has touched the
-  mouse or the keyboard for a second. Without it such a command is refused or changes nothing, and the answer says
-  that.
-- **It looks again after every act.** An app often answers "done" and has done nothing. The answer is what the app
-  shows differently afterwards: `changed`, `nothing_changed` or `unknown`. It never says that something works.
+- **The pointer stays.** It asks the app itself, through the public accessibility calls of macOS. Where a part offers
+  no action, or a thing is only drawn (`press_at`, for a map or a canvas), a click is handed to that one window; the
+  pointer on the screen does not move. The few keys it can press (Enter, Escape, Tab, arrows and the like) go to that
+  app alone, not to what the person has in front.
+- **The front stays with the person.** Many apps switch commands off while they are behind. For the length of an act
+  the app is told that it is the active one, by events that reach that app alone; the person's app, the order of the
+  windows and the target of the keyboard stay as they are. If an app brings itself forward, for a dialog say, the
+  person's app is put back at once, and the answer says so (`came_forward`). A command that stays off all the same is
+  refused as `off_behind`: it needs the front. With `may_borrow_the_front` the app may be there for about half a
+  second, and only while nobody has touched the mouse or the keyboard for a second.
+- **It looks again after every act.** An app often answers "done" and has done nothing. The answer holds what the app
+  shows differently afterwards (`changed`, `nothing_changed`, `unknown`) and whether it is now as asked (`so`,
+  `not_so` with what it holds instead, or `unknown`). It never says that something works.
+- **It says when it does not know.** Some pages hide the real switch and draw another one, and the two disagree. Such
+  a part reads "unknown", `set` refuses it, and a picture shows its state.
 - **It refuses with a reason.** A part that is switched off, a name that two parts share, an entry a menu does not
   have (with the ones it has), an app the person is using right now.
 - **It does not write over what it cannot read.** A note with drawn boxes or pictures is not replaced as a whole.
@@ -43,8 +48,9 @@ println!("{:?}\n{}", report.outcome, change_as_text(&report.change));
 `quiet-hand <pid>` does the same line by line in JSON: `{"look":true}`, `{"act":"press","part":12}`,
 `{"act":"write","part":{"name":"Name"},"text":"Saw"}`, `{"act":"choose","part":7,"option":"Machine"}`,
 `{"act":"menu","path":["File","Save"]}`. The other acts are `set` (say how a control shall be, such as `"to":"on"`),
-`append`, `mark`, `menu_of` (the menu of a right click), `offer` and `key`; `{"picture":"/path/file.png"}` writes a
-picture of the app's own window, for which macOS needs the permission to record the screen.
+`append`, `mark`, `menu_of` (the menu of a right click), `offer`, `key` and `press_at` (a point of the window, counted
+from its upper left corner); `{"picture":"/path/file.png"}` writes a picture of the app's own window and tells its width
+and height in the same points. For pictures macOS needs the permission to record the screen.
 `--may-borrow-the-front` allows what is said above.
 
 ## Permission
@@ -88,8 +94,22 @@ it was not made for, with tasks and scoring fixed beforehand by somebody who had
 39 against 37 is no shown lead. On a copy of Ontology Atlas 18 of 20 tasks reached their end
 ([trial](trials/2026-12-26-atlas.md)). Not tried yet: the permission limited to chosen apps, a person typing meanwhile.
 
-## What it cannot do
+## Limits
 
-Drag, draw on a canvas, or press a part for which the app offers no action. It says so instead of trying a pointer.
+- **macOS only**, tried on macOS 27.3 on Apple silicon alone.
+- **Waking an app from behind is not a promise of macOS.** The calls are public, but nothing says that apps will go on
+  believing them. An app without a Dock icon can lose the state while its own menu opens. A menu may show for a blink
+  while its entries are read.
+- **A window of Chromium or Electron that is wholly covered is moved** so far that a corner shows, because such an app
+  stops drawing and tells nothing while it is covered. It is put back afterwards. `may_move_the_window = false` forbids
+  it; the look then says that the window is covered.
+- **No dragging**, no drawing, no scrolling by a wheel.
+- A window that is minimised or on another desktop was not tried, nor were several displays.
+- It sees and changes what the person could. Text of an app is quoted as data, but a model that reads it can still be
+  talked into something. Give it one app, not all of them.
 
-MIT
+## Licence
+
+MIT, see [LICENSE](LICENSE). The crates it is built on are under MIT, Apache-2.0, Zlib or Unicode-3.0. The Tauri sample
+app also builds five crates under MPL-2.0; it is only for the tests and no part of the crate. No code, names or pictures were
+taken from the tools it was compared with.

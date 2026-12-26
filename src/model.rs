@@ -74,6 +74,9 @@ pub enum Act {
     PressAt {
         x: f64,
         y: f64,
+        /// A double click, which opens a cell of a table for writing.
+        #[serde(default)]
+        twice: bool,
     },
     /// Replaces the whole text of a field.
     Write {

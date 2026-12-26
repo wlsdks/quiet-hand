@@ -7,7 +7,7 @@ TEXT = {"type": "string"}; PATH = {"type": "array", "items": TEXT}
 KEYS = ["enter", "escape", "tab", "space", "delete", "up", "down", "left", "right"]
 ACTS = {
     "press": ("Press a button, link, tab or checkbox, or select a row; the text in it is enough.", {"part": PART}),
-    "press_at": ("Press a point of the picture taken last, counted in its pixels from the upper left. Only for what a look does not list or cannot press, such as a dot on a map or a box that is drawn. Works from behind and moves no pointer. Take a picture afterwards.", {"x": {"type": "number"}, "y": {"type": "number"}}),
+    "press_at": ("Press a point of the picture taken last, counted in its pixels from the upper left. Only for what a look does not list or cannot press, such as a dot on a map or a box that is drawn. Works from behind and moves no pointer. Take a picture afterwards.", {"x": {"type": "number"}, "y": {"type": "number"}, "twice": {"type": "boolean", "description": "a double click, which opens a cell of a table for writing; then set the field that appears"}}),
     "set": ("Say how a control shall be: a checkbox \"on\" or \"off\", a pop-up menu on an entry, a field with a text. A label stands for the control after it. What is so already stays. Many fields take a text only after key enter.", {"part": PART, "to": TEXT}),
     "append": ("Put text behind what a field or note holds; start with a line break to put it on a new last line.", {"part": PART, "text": TEXT}),
     "mark": ("Mark a passage in a text, for a command of the menu that works on what is marked.", {"part": PART, "text": TEXT}),
@@ -16,7 +16,7 @@ ACTS = {
     "offer": ("Do what a part offers, shown as (offers \"…\").", {"part": PART, "name": TEXT}),
     "key": ("One key, for this app only.", {"key": {"enum": KEYS}}),
 }
-def schema(props): return {"type": "object", "properties": props, "required": list(props), "additionalProperties": False}
+def schema(props): return {"type": "object", "properties": props, "required": [p for p in props if p != "twice"], "additionalProperties": False}
 LOOK = {"name": "look", "description": "What the app shows now: one line per part with its number, role, name and value.", "inputSchema": schema({})}
 PICTURE = {"name": "picture", "description": "A picture of the window. Only for what a look cannot tell, such as a drawn box, a map or a colour; it can be blank while other windows cover the app. What it shows and a look does not can be pressed with press_at.", "inputSchema": schema({})}
 TOOLS = [LOOK] + [{"name": n, "description": d, "inputSchema": schema(p)} for n, (d, p) in ACTS.items()] + [PICTURE]
@@ -32,7 +32,7 @@ seen = {}
 def act(name, a):
     if name == "press_at":
         if not seen: return "refused: take a picture first"
-        a = {k: a[k] * seen["scale"] for k in ("x", "y")}
+        a = {**a, **{k: a[k] * seen["scale"] for k in ("x", "y")}}
     if "part" in a: a["part"] = int(a["part"]) if isinstance(a["part"], int) or a["part"].isdigit() else {"name": a["part"]}
     r = ask({"act": name, **a})
     if r.get("refused") == "no_such_option" and a.get("path") == []: return r["told"].replace("no such entry; there are", "entries:")

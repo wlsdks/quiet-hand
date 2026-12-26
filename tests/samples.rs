@@ -163,7 +163,11 @@ const TASKS: [Task; 16] = [
             return Ok(true);
         }
         // The upper right corner of the page, below the title bar.
-        s.hand.act(&Act::PressAt { x: 670.0, y: 60.0 })?;
+        s.hand.act(&Act::PressAt {
+            x: 670.0,
+            y: 60.0,
+            twice: false,
+        })?;
         Ok(s.truth("map") == 1)
     }),
     ("open a dialog and cancel it", |s| {

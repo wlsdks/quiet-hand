@@ -87,7 +87,8 @@ pub struct Hand {
     pub(super) parts: HashMap<u32, Element>,
     /// The app draws with Chromium and may still be getting ready.
     starting: bool,
-    chromium: bool,
+    /// A page of it is drawn only while its window is in sight.
+    needs_sight: bool,
     covered: bool,
     /// Windows that were put a little way into sight.
     moved: Vec<peek::Moved>,
@@ -162,7 +163,7 @@ impl Hand {
             next: 1,
             parts: HashMap::new(),
             starting,
-            chromium: starting,
+            needs_sight: starting,
             covered: false,
             moved: Vec::new(),
             waited_for: HashSet::new(),
@@ -190,7 +191,7 @@ impl Hand {
     /// person's recent files, and `Act::Menu` reaches the commands by name.
     pub fn look(&mut self) -> Result<Look, Refusal> {
         let started = Instant::now();
-        if self.chromium {
+        if self.needs_sight {
             self.come_into_sight();
         }
         // Until Chromium is ready it shows a first sketch of the page, answers
@@ -216,7 +217,14 @@ impl Hand {
             .into_iter()
             .find(|w| !self.waited_for.contains(w))
         {
-            if started.elapsed() > LONGEST_BARE {
+            let sought = if self.needs_sight { 2 } else { 1 };
+            if started.elapsed() > LONGEST_BARE * sought {
+                // A page may also wait for its window to be in sight.
+                if !self.needs_sight && peek::is_covered(self.pid) {
+                    self.needs_sight = true;
+                    self.come_into_sight();
+                    continue;
+                }
                 self.waited_for.insert(bare);
             } else {
                 sleep(BETWEEN_LOOKS);
@@ -373,7 +381,7 @@ impl Hand {
         // can keep them from it, but the person gets the front back at once.
         self.came_forward = false;
         let before = self.look()?;
-        let page = self.chromium || before.parts.iter().any(|p| p.role == "WebArea");
+        let page = self.needs_sight || before.parts.iter().any(|p| p.role == "WebArea");
         if page && !self.in_front() {
             match &mut self.staying {
                 Some(awake) => awake.again(self.menu_was_open),
@@ -392,11 +400,11 @@ impl Hand {
                 blind = part.doubtful;
                 self.press(&part, &element)?;
             }
-            Act::PressAt { x, y } => {
+            Act::PressAt { x, y, twice } => {
                 let window = foremost_window(self.pid);
                 let window = window.ok_or(Refusal::NoSuchPart)?;
                 let at = (window.frame.x + x, window.frame.y + y);
-                self.click(at)?;
+                self.click(at, if *twice { 2 } else { 1 })?;
             }
             Act::Write { part, text } => {
                 let (part, element) = self.find(&before, part, words::takes_text)?;
@@ -657,13 +665,18 @@ impl Hand {
 
     /// Some fields of a page drop a text while the page is not the active one.
     fn write(&mut self, part: &Part, element: &Element, text: &str) -> Result<(), Refusal> {
+        let not_taken = |r: &Result<(), Refusal>| matches!(r, Err(Refusal::NotTaken { .. }));
         let written = words::write(part, element, text);
-        match written {
-            Err(Refusal::NotTaken { .. }) if !self.in_front() => {
-                self.awake(|_| words::write(part, element, text))
-            }
-            written => written,
+        if !not_taken(&written) {
+            return written;
         }
+        self.awake(|hand| {
+            let written = words::write(part, element, text);
+            if !not_taken(&written) {
+                return written;
+            }
+            words::write_by_keys(hand.pid, element, text)
+        })
     }
 
     /// Presses the part, or what it lies in: a person clicks the words on a
@@ -705,19 +718,19 @@ impl Hand {
         }
         // Drawn by the app for a pointer alone.
         let (x, y, w, h) = ax::frame(element).ok_or(Refusal::CannotPress)?;
-        self.click((x + w / 2.0, y + h / 2.0))
+        self.click((x + w / 2.0, y + h / 2.0), 1)
     }
 
     /// Clicks a point of the screen in the app's own window that lies there,
     /// whatever other windows cover it.
-    fn click(&mut self, at: (f64, f64)) -> Result<(), Refusal> {
+    fn click(&mut self, at: (f64, f64), times: isize) -> Result<(), Refusal> {
         let windows = peek::windows().into_iter();
         let window = windows
             .filter(|w| w.owner == self.pid)
             .find(|w| w.frame.holds(at));
         let window = window.ok_or(Refusal::CannotPress)?;
         let at = (at.0 - window.frame.x, at.1 - window.frame.y);
-        self.awake(|hand| awake::click(hand.pid, window.number as isize, at));
+        self.awake(|hand| awake::click(hand.pid, window.number as isize, at, times));
         Ok(())
     }
 
@@ -898,9 +911,13 @@ fn holds_a_value(role: &str) -> bool {
 /// Windows that show nothing but their own frame.
 fn bare_windows(look: &Look) -> Vec<u32> {
     let mut bare = Vec::new();
+    let mut title = "";
     for part in &look.parts {
         if part.role == "Window" {
+            title = &part.name;
             bare.push(part.id);
+        } else if part.role == "StaticText" && part.value.as_deref() == Some(title) {
+            // The title in the frame.
         } else if !matches!(
             part.role.as_str(),
             "Button" | "Group" | "ScrollArea" | "SplitGroup"

@@ -119,6 +119,11 @@ pub fn set(element: &AXUIElement, name: &'static str, value: &CFType) -> Result<
     }
 }
 
+/// The words that are marked.
+pub fn marked(element: &AXUIElement) -> Option<String> {
+    value(element, "AXSelectedText").ok().and_then(|v| text(&v))
+}
+
 /// Marks a stretch of a text; one without length is the caret.
 pub fn mark(element: &AXUIElement, at: isize, length: isize) -> Result<(), AXError> {
     let range = CFRange {
