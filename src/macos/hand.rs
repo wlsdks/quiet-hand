@@ -8,7 +8,7 @@ use objc2_application_services::AXError;
 
 use super::{
     ax::{self, Element, Names},
-    keys, words,
+    keys, peek, words,
 };
 use crate::{
     Act, Asked, Key, Look, Outcome, Part, Refusal, Report, Target, difference, model::is_a_switch,
@@ -27,6 +27,8 @@ pub(super) const MENU_OPENS_WITHIN: Duration = Duration::from_millis(1_500);
 const SETTLED_FOR: Duration = Duration::from_millis(100);
 /// Chromium takes about two seconds to become ready.
 const LONGEST_START: Duration = Duration::from_secs(4);
+/// A page that comes into sight draws what it has missed.
+const PAGE_CATCHES_UP: Duration = Duration::from_millis(300);
 const LONGEST_BARE: Duration = Duration::from_secs(2);
 pub(super) const BETWEEN_LOOKS: Duration = Duration::from_millis(25);
 
@@ -79,6 +81,10 @@ pub struct Hand {
     pub(super) parts: HashMap<u32, Element>,
     /// The app draws with Chromium and may still be getting ready.
     starting: bool,
+    chromium: bool,
+    covered: bool,
+    /// Windows that were put a little way into sight.
+    moved: Vec<peek::Moved>,
     /// Windows that have been given their time to show something.
     waited_for: HashSet<u32>,
     /// Switches that were seen without the focus, by number and by name: they
@@ -102,6 +108,16 @@ pub struct Hand {
     /// the app may be in front for a moment, while nobody touches the mouse or
     /// the keyboard, and only for a command that is switched off otherwise.
     pub may_borrow_the_front: bool,
+    /// A page drawn by Chromium stands still while other windows cover it whole.
+    /// With this its window is moved, behind the others, until a corner of it is
+    /// in sight, and put back when the hand is dropped or the person comes.
+    pub may_move_the_window: bool,
+}
+
+impl Drop for Hand {
+    fn drop(&mut self) {
+        peek::back(&mut self.moved);
+    }
 }
 
 impl Hand {
@@ -110,7 +126,17 @@ impl Hand {
         let app = ax::app(pid);
         // Apps drawn by Chromium build their tree only once somebody asks.
         // Others answer that they do not know the attribute.
-        let starting = ax::set_true(&app, "AXManualAccessibility").is_ok();
+        // An app that is just starting may not answer yet. Missing the request,
+        // it would never show its page.
+        let began = Instant::now();
+        let starting = loop {
+            match ask_for_the_page(&app) {
+                Err(AXError::CannotComplete) if began.elapsed() < LONGEST_START => {
+                    sleep(BETWEEN_LOOKS);
+                }
+                asked => break asked.is_ok(),
+            }
+        };
         match ax::value(&app, "AXRole") {
             Ok(_) => {}
             Err(AXError::InvalidUIElement | AXError::Failure) => return Err(Refusal::AppGone),
@@ -124,6 +150,9 @@ impl Hand {
             next: 1,
             parts: HashMap::new(),
             starting,
+            chromium: starting,
+            covered: false,
+            moved: Vec::new(),
             waited_for: HashSet::new(),
             open_switches: HashSet::new(),
             open_names: HashSet::new(),
@@ -135,6 +164,7 @@ impl Hand {
             awake: false,
             leave_front_app_alone: true,
             may_borrow_the_front: false,
+            may_move_the_window: true,
         })
     }
 
@@ -148,6 +178,9 @@ impl Hand {
     /// person's recent files, and `Act::Menu` reaches the commands by name.
     pub fn look(&mut self) -> Result<Look, Refusal> {
         let started = Instant::now();
+        if self.chromium {
+            self.come_into_sight();
+        }
         // Until Chromium is ready it shows a first sketch of the page, answers
         // "done" to a press and drops it.
         while self.starting {
@@ -164,6 +197,9 @@ impl Hand {
         // WebKit hands its page over about a second after the first question;
         // until then the window shows its three buttons only.
         let mut look = self.walk()?;
+        if !bare_windows(&look).is_empty() {
+            let _ = ask_for_the_page(&self.app);
+        }
         while let Some(bare) = bare_windows(&look)
             .into_iter()
             .find(|w| !self.waited_for.contains(w))
@@ -176,6 +212,22 @@ impl Hand {
             }
         }
         Ok(look)
+    }
+
+    fn come_into_sight(&mut self) {
+        if self.in_front() {
+            self.covered = false;
+            return peek::back(&mut self.moved);
+        }
+        if !self.may_move_the_window {
+            self.covered = peek::is_covered(self.pid);
+            return;
+        }
+        let sight = peek::into_sight(&self.app, self.pid, &mut self.moved);
+        self.covered = sight == peek::Sight::Covered;
+        if sight == peek::Sight::JustMoved {
+            sleep(PAGE_CATCHES_UP);
+        }
     }
 
     pub(super) fn give_the_front_back(&mut self) {
@@ -231,6 +283,7 @@ impl Hand {
         }
         self.numbers = numbers;
         self.doubt(&mut look, first_new);
+        look.covered = self.covered;
         look.took_ms = started.elapsed().as_millis() as u64;
         Ok(look)
     }
@@ -327,6 +380,10 @@ impl Hand {
             Act::Menu { path } => self.menu(path)?,
         }
         let (mut report, after) = self.settle(&before);
+        report.focus = after.as_ref().and_then(|after| {
+            let focus = |look: &Look| look.parts.iter().rfind(|p| p.focused).cloned();
+            focus(after).filter(|now| focus(&before).is_none_or(|was| was.id != now.id))
+        });
         report.asked = match (aim, after) {
             // Pressed, and it reads as before: the app does not tell what it did.
             // Pressing again could undo it.
@@ -699,6 +756,7 @@ fn report(outcome: Outcome, change: crate::Change, still_changing: bool) -> Repo
         outcome,
         asked: Asked::NoEnd,
         change,
+        focus: None,
         still_changing,
         came_forward: false,
         took_ms: 0,
@@ -711,6 +769,10 @@ pub(super) fn sent(result: Result<(), AXError>) -> Result<(), Refusal> {
         Ok(()) | Err(AXError::CannotComplete) => Ok(()),
         Err(error) => Err(ax::refusal(error)),
     }
+}
+
+fn ask_for_the_page(app: &Element) -> Result<(), AXError> {
+    ax::set_true(app, "AXManualAccessibility")
 }
 
 fn is_a_row(role: &str) -> bool {

@@ -3,6 +3,7 @@ mod ax;
 mod hand;
 mod keys;
 mod menus;
+mod peek;
 mod picture;
 mod words;
 

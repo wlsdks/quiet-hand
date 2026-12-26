@@ -8,7 +8,7 @@ use objc2_application_services::{
 };
 use objc2_core_foundation::{
     CFArray, CFAttributedString, CFBoolean, CFDictionary, CFNumber, CFRange, CFRetained, CFString,
-    CFType, CFURL, Type,
+    CFType, CFURL, CGPoint, Type,
 };
 
 use objc2_core_graphics::{CGWindowListCopyWindowInfo, CGWindowListOption};
@@ -121,6 +121,21 @@ pub fn mark(element: &AXUIElement, at: isize, length: isize) -> Result<(), AXErr
     let made = unsafe { AXValue::new(AXValueType::CFRange, NonNull::from(&range).cast()) };
     let made = made.ok_or(AXError::Failure)?;
     set(element, "AXSelectedTextRange", &made)
+}
+
+pub fn position(window: &AXUIElement) -> Option<(f64, f64)> {
+    let at = value(window, "AXPosition").ok()?;
+    let mut point = CGPoint::ZERO;
+    let at = at.downcast_ref::<AXValue>()?;
+    let read = unsafe { at.value(AXValueType::CGPoint, NonNull::from(&mut point).cast()) };
+    read.then_some((point.x, point.y))
+}
+
+pub fn move_to(window: &AXUIElement, (x, y): (f64, f64)) -> Result<(), AXError> {
+    let point = CGPoint { x, y };
+    let made = unsafe { AXValue::new(AXValueType::CGPoint, NonNull::from(&point).cast()) };
+    let made = made.ok_or(AXError::Failure)?;
+    set(window, "AXPosition", &made)
 }
 
 /// Selects a row as a click does: the list gets the focus too, for many

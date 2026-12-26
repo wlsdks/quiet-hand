@@ -1,6 +1,6 @@
 use std::fmt::Write;
 
-use crate::{Change, Look, Part, model::NO_LETTER};
+use crate::{Change, Look, Part, Report, model::NO_LETTER};
 
 /// Of a label, and of a text somebody writes in.
 const LONGEST: usize = 160;
@@ -24,8 +24,20 @@ pub fn as_text(look: &Look) -> String {
         let _ = writeln!(out, "{}{}", "  ".repeat(open.len()), line(part));
         open.push(part);
     }
+    if look.covered {
+        out.push_str("(other windows cover this app whole, so what it shows here may be old)\n");
+    }
     if look.cut_short {
         out.push_str("(there are more parts than could be read)\n");
+    }
+    out
+}
+
+/// What changed, and where the focus went.
+pub fn report_as_text(report: &Report) -> String {
+    let mut out = change_as_text(&report.change);
+    if let Some(part) = &report.focus {
+        let _ = writeln!(out, "focus is now on: {}", line(part));
     }
     out
 }

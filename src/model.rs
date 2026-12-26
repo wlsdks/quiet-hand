@@ -38,6 +38,9 @@ pub struct Look {
     pub parts: Vec<Part>,
     /// The walk stopped at its limit of parts or of time, so parts are missing.
     pub cut_short: bool,
+    /// Other windows cover the app whole and it draws its page with Chromium,
+    /// which then stops: what it shows may be old.
+    pub covered: bool,
     pub took_ms: u64,
 }
 
@@ -157,6 +160,9 @@ pub struct Report {
     pub outcome: Outcome,
     pub asked: Asked,
     pub change: Change,
+    /// The part that has the focus now, if another one had it before.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub focus: Option<Part>,
     /// The app was still changing when the wait ended.
     pub still_changing: bool,
     /// The app brought itself to the front. The person's app was put back in

@@ -6,7 +6,7 @@
 fn main() -> std::process::ExitCode {
     use std::io::{BufRead, Write};
 
-    use quiet_hand::{Act, Hand, as_text, change_as_text};
+    use quiet_hand::{Act, Hand, as_text, report_as_text};
     use serde_json::{Value, json};
 
     let Some(pid) = std::env::args()
@@ -44,7 +44,7 @@ fn main() -> std::process::ExitCode {
                 Ok(act) => match hand.act(&act) {
                     Ok(report) => {
                         let mut answer = json!(report);
-                        answer["told"] = change_as_text(&report.change).into();
+                        answer["told"] = report_as_text(&report).into();
                         answer
                     }
                     Err(refusal) => said(&refusal),

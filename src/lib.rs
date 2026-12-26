@@ -14,7 +14,7 @@ mod macos;
 
 pub use difference::{Change, difference};
 pub use model::{Act, Asked, Key, Look, Outcome, Part, Refusal, Report, Target};
-pub use text::{as_text, change_as_text};
+pub use text::{as_text, change_as_text, report_as_text};
 
 #[cfg(target_os = "macos")]
 pub use macos::{Hand, Permission, permission, picture};
