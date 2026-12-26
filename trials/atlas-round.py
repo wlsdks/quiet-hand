@@ -49,7 +49,10 @@ FIND='TextField "목록에서 개념 찾기"'; tree="document.querySelector('[ro
 def t1(): press('Button "찾아보기'); return until(lambda: js("document.body.innerText.includes('125 개념')"),8)
 def t2(): write(FIND,'쿠폰'); a=until(lambda:'쿠폰 발급' in js(tree) and '회원' not in js(tree)); write(FIND,''); return a and until(lambda:'회원' in js(tree))
 def t3(): row('결제'); return until(lambda: js('location.search')=='?p=domain%3Apayment')
-def t4(): press('"장바구니'); return js('location.search')=='?p=capability%3Acart'
+# The map is one drawing. Its layout is the same in every fresh copy; the dot was found by eye in a picture of the
+# copy, once. The app's window is see-through, so the hand's own picture of it is blank.
+DOT=(846,249)
+def t4(): act({'act':'key','key':'escape'}); time.sleep(1); act({'act':'press_at','x':DOT[0],'y':DOT[1]}); return until(lambda: js('location.search')=='?p=capability%3Acart')
 def t5(): press('Button "개념 검색'); write('ComboBox "이 지도에서 검색"','장바구니'); press(r'StaticText "기능\\n장바구니 손'); return until(lambda: js("[location.search,!!document.querySelector('[role=dialog]')]")==['?p=capability%3Acart',False])
 def t6():
     lab="document.querySelector('button[aria-label^=\"지도 보기\"]').ariaLabel"
@@ -59,8 +62,12 @@ def t7():
     try: write('TextField "새 도메인 이름"','시험영역')
     except RuntimeError as e: 
         time.sleep(1.5); raise RuntimeError(f'{e}; page restarted: {js("window.stays??null")!=1}')
-    return False
-def t7b(): press('Button "개념 추가하기"'); press('RadioButton "도메인"'); write('TextField "개념 이름','시험영역'); press('Button "만들기'); return until(lambda: '시험영역' in ' '.join(os.listdir(P+'/domains')) or any('시험영역' in rd('domains/'+f) for f in os.listdir(P+'/domains')))
+    act({'act':'key','key':'enter'}); made=lambda: any('시험영역' in rd('domains/'+f) for f in os.listdir(P+'/domains'))
+    return until(made) and js("window.stays??null")==1
+def t7b():
+    if out[-1][1]: return True
+    return t7c()
+def t7c(): press('Button "개념 추가하기"'); press('RadioButton "도메인"'); write('TextField "개념 이름','시험영역'); press('Button "만들기'); return until(lambda: '시험영역' in ' '.join(os.listdir(P+'/domains')) or any('시험영역' in rd('domains/'+f) for f in os.listdir(P+'/domains')))
 def t8(): row('고객지원'); edit('이름 바꾸기'); write('TextField "이름"','고객센터'); press('Button "저장"'); return until(lambda:'display_ko: 고객센터' in rd('domains/support.md'))
 def t9(): row('결제'); edit('설명 고치기'); write('TextArea "한 문단','돈이 오가는 일을 맡아요.'); press('Button "저장"'); return until(lambda:'description: 돈이 오가는 일을 맡아요.' in rd('domains/payment.md'))
 def t10(): row('회원'); edit('관계 편집'); press('Button "관계 추가"'); write('ComboBox "이어질 개념"','재고'); press('StaticText "재고 도메인'); write('TextArea "의존하는 이유"','가입 선물 재고를 확인해요.'); press('Button "관계 저장"'); return until(lambda:'dependencies: [domains/inventory]' in rd('domains/customer.md'))

@@ -112,12 +112,14 @@ pub fn back(moved: &mut Vec<Moved>) {
 /// The app's foremost window and all windows before it.
 fn foremost(pid: i32) -> Option<(Frame, Vec<Frame>)> {
     let windows = windows();
-    let at = windows.iter().position(|w| w.owner == pid)?;
-    let above = windows[..at].iter().map(|w| w.frame).collect();
-    Some((windows[at].frame, above))
+    let at = windows.iter().position(|w| w.owner == pid && w.seen)?;
+    let above = windows[..at].iter().filter(|w| w.seen);
+    Some((windows[at].frame, above.map(|w| w.frame).collect()))
 }
 
 pub struct Window {
+    /// False for one that is there and wholly see-through.
+    pub seen: bool,
     pub owner: i32,
     pub number: i32,
     pub frame: Frame,
@@ -141,16 +143,21 @@ pub fn windows() -> Vec<Window> {
             let value = window.get(&CFString::from_static_str(key))?;
             value.downcast_ref::<CFNumber>()?.as_f64()
         };
-        if number("kCGWindowLayer") != Some(0.0) || number("kCGWindowAlpha") == Some(0.0) {
+        // Ordinary windows, those that float above them and dialogs. The menu bar
+        // and the Dock lie higher.
+        let layer = number("kCGWindowLayer").unwrap_or(-1.0);
+        if !(0.0..=8.0).contains(&layer) {
             continue;
         }
         let Some(frame) = frame_of(&window) else {
             continue;
         };
+        let seen = number("kCGWindowAlpha") != Some(0.0);
         let whole = |key| number(key).map(|n| n as i32);
         if let (Some(owner), Some(number)) = (whole("kCGWindowOwnerPID"), whole("kCGWindowNumber"))
         {
             found.push(Window {
+                seen,
                 owner,
                 number,
                 frame,

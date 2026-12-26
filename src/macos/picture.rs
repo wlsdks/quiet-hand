@@ -22,5 +22,8 @@ pub fn picture(pid: i32, file: &Path) -> Result<(f64, f64), Refusal> {
 }
 
 pub(super) fn foremost_window(pid: i32) -> Option<peek::Window> {
-    peek::windows().into_iter().find(|w| w.owner == pid)
+    let mut ours = peek::windows();
+    ours.retain(|w| w.owner == pid);
+    let at = ours.iter().position(|w| w.seen).unwrap_or(0);
+    (at < ours.len()).then(|| ours.swap_remove(at))
 }
