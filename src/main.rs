@@ -36,7 +36,9 @@ fn main() -> std::process::ExitCode {
             Ok(v) if v.get("picture").is_some() => {
                 let file = v["picture"].as_str().unwrap_or_default();
                 match quiet_hand::picture(pid, std::path::Path::new(file)) {
-                    Ok(()) => json!({"picture": file}),
+                    Ok((width, height)) => {
+                        json!({"picture": file, "width": width, "height": height})
+                    }
                     Err(refusal) => said(&refusal),
                 }
             }

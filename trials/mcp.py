@@ -7,6 +7,7 @@ TEXT = {"type": "string"}; PATH = {"type": "array", "items": TEXT}
 KEYS = ["enter", "escape", "tab", "space", "delete", "up", "down", "left", "right"]
 ACTS = {
     "press": ("Press a button, link, tab or checkbox, or select a row; the text in it is enough.", {"part": PART}),
+    "press_at": ("Press a point of the picture taken last, counted in its pixels from the upper left. Only for what a look does not list or cannot press, such as a dot on a map or a box that is drawn. Works from behind and moves no pointer. Take a picture afterwards.", {"x": {"type": "number"}, "y": {"type": "number"}}),
     "set": ("Say how a control shall be: a checkbox \"on\" or \"off\", a pop-up menu on an entry, a field with a text. A label stands for the control after it. What is so already stays. Many fields take a text only after key enter.", {"part": PART, "to": TEXT}),
     "append": ("Put text behind what a field or note holds; start with a line break to put it on a new last line.", {"part": PART, "text": TEXT}),
     "mark": ("Mark a passage in a text, for a command of the menu that works on what is marked.", {"part": PART, "text": TEXT}),
@@ -17,7 +18,7 @@ ACTS = {
 }
 def schema(props): return {"type": "object", "properties": props, "required": list(props), "additionalProperties": False}
 LOOK = {"name": "look", "description": "What the app shows now: one line per part with its number, role, name and value.", "inputSchema": schema({})}
-PICTURE = {"name": "picture", "description": "A picture of the window. Only for what a look cannot tell, such as a drawn box, a map or a colour; it can be blank while other windows cover the app. A box that a picture shows and a look does not is often reached with key tab from the part before it.", "inputSchema": schema({})}
+PICTURE = {"name": "picture", "description": "A picture of the window. Only for what a look cannot tell, such as a drawn box, a map or a colour; it can be blank while other windows cover the app. What it shows and a look does not can be pressed with press_at.", "inputSchema": schema({})}
 TOOLS = [LOOK] + [{"name": n, "description": d, "inputSchema": schema(p)} for n, (d, p) in ACTS.items()] + [PICTURE]
 def asked(r):
     a = r["asked"]
@@ -27,7 +28,11 @@ def ask(request):
     hand.stdin.write(json.dumps(request) + "\n"); hand.stdin.flush()
     answer = hand.stdout.readline()
     return json.loads(answer) if answer else {"told": "the app is gone", "refused": "app_gone"}
+seen = {}
 def act(name, a):
+    if name == "press_at":
+        if not seen: return "refused: take a picture first"
+        a = {k: a[k] * seen["scale"] for k in ("x", "y")}
     if "part" in a: a["part"] = int(a["part"]) if isinstance(a["part"], int) or a["part"].isdigit() else {"name": a["part"]}
     r = ask({"act": name, **a})
     if r.get("refused") == "no_such_option" and a.get("path") == []: return r["told"].replace("no such entry; there are", "entries:")
@@ -41,6 +46,7 @@ def call(name, a):
         f = tempfile.mktemp(suffix=".png"); r = ask({"picture": f})
         if "picture" not in r: return text("refused: " + r["told"], True)
         subprocess.run(["/usr/bin/sips", "-Z", "1400", "-s", "format", "jpeg", f, "--out", f + ".jpg"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        size = subprocess.run(["/usr/bin/sips", "-g", "pixelWidth", f + ".jpg"], capture_output=True, text=True).stdout.split()[-1]; seen["scale"] = r["width"] / float(size)
         data = base64.b64encode(open(f + ".jpg", "rb").read()).decode(); os.unlink(f); os.unlink(f + ".jpg")
         return {"content": [{"type": "image", "data": data, "mimeType": "image/jpeg"}]}
     told = act(name, a); return text(told, told.startswith("refused"))

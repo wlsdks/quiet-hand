@@ -6,15 +6,16 @@
 use std::{thread::sleep, time::Duration};
 
 use objc2_app_kit::{NSEvent, NSEventModifierFlags, NSEventSubtype, NSEventType};
-use objc2_core_graphics::CGEvent;
-use objc2_foundation::NSPoint;
+use objc2_core_graphics::{CGDisplayBounds, CGEvent, CGMainDisplayID};
+use objc2_foundation::{NSPoint, NSProcessInfo};
 
 use super::{ax, picture::foremost_window};
 
 const HEARD_WITHIN: Duration = Duration::from_millis(60);
+const HELD_FOR: Duration = Duration::from_millis(15);
 /// Beside the window, where no part of it lies: the window becomes the key one
 /// and nothing in it is pressed.
-const BESIDE: NSPoint = NSPoint { x: -20.0, y: -20.0 };
+const BESIDE: (f64, f64) = (-20.0, -20.0);
 
 /// For as long as this lives, the app takes itself for the active one.
 pub struct Awake {
@@ -25,32 +26,56 @@ pub struct Awake {
 impl Awake {
     /// `None` if the app shows no window that could be the key one.
     pub fn new(pid: i32) -> Option<Self> {
-        let window = foremost_window(pid)? as isize;
-        let awake = Self { pid, window };
-        awake.tell(NSEventSubtype::ApplicationActivated);
-        sleep(HEARD_WITHIN);
-        for kind in [NSEventType::LeftMouseDown, NSEventType::LeftMouseUp] {
-            let event = NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
-                kind, BESIDE, NSEventModifierFlags::empty(), 0.0, window, None, 0, 1, 1.0,
-            );
-            awake.post(event.as_deref());
-        }
-        sleep(HEARD_WITHIN);
+        let window = foremost_window(pid)?.number as isize;
+        let mut awake = Self { pid, window };
+        awake.again();
         Some(awake)
     }
 
-    fn tell(&self, what: NSEventSubtype) {
-        let event = NSEvent::otherEventWithType_location_modifierFlags_timestamp_windowNumber_context_subtype_data1_data2(
-            NSEventType::AppKitDefined, NSPoint::ZERO, NSEventModifierFlags::empty(), 0.0,
-            self.window, None, what.0, 0, 0,
-        );
-        self.post(event.as_deref());
+    /// The app may have lost it meanwhile: the person went to another app, or
+    /// another window of its own came.
+    pub fn again(&mut self) {
+        if let Some(window) = foremost_window(self.pid) {
+            self.window = window.number as isize;
+        }
+        if !ax::feels_active(&ax::app(self.pid)) {
+            self.tell(NSEventSubtype::ApplicationActivated);
+            sleep(HEARD_WITHIN);
+        }
+        click(self.pid, self.window, BESIDE);
+        sleep(HEARD_WITHIN);
     }
 
-    fn post(&self, event: Option<&NSEvent>) {
-        let event = event.and_then(NSEvent::CGEvent);
-        CGEvent::post_to_pid(self.pid, event.as_deref());
+    fn tell(&self, what: NSEventSubtype) {
+        let now = NSProcessInfo::processInfo().systemUptime();
+        let event = NSEvent::otherEventWithType_location_modifierFlags_timestamp_windowNumber_context_subtype_data1_data2(
+            NSEventType::AppKitDefined, NSPoint::ZERO, NSEventModifierFlags::empty(), now,
+            self.window, None, what.0, 0, 0,
+        );
+        post(self.pid, event.as_deref());
     }
+}
+
+/// A click handed to one window of one app; the pointer of the person stays where
+/// it is. `at` counts from the upper left corner of the window. This process does
+/// not know the window of another, so `NSEvent` turns the height round by the main
+/// display, and the app that gets the event takes the outcome for its window's own.
+pub fn click(pid: i32, window: isize, at: (f64, f64)) {
+    let display = CGDisplayBounds(CGMainDisplayID()).size.height;
+    let at = NSPoint::new(at.0, display - at.1);
+    for kind in [NSEventType::LeftMouseDown, NSEventType::LeftMouseUp] {
+        let now = NSProcessInfo::processInfo().systemUptime();
+        let event = NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
+            kind, at, NSEventModifierFlags::empty(), now, window, None, 0, 1, 1.0,
+        );
+        post(pid, event.as_deref());
+        sleep(HELD_FOR);
+    }
+}
+
+fn post(pid: i32, event: Option<&NSEvent>) {
+    let event = event.and_then(NSEvent::CGEvent);
+    CGEvent::post_to_pid(pid, event.as_deref());
 }
 
 impl Drop for Awake {

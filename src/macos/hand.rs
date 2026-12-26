@@ -7,9 +7,11 @@ use std::{
 use objc2_application_services::AXError;
 
 use super::{
-    awake::Awake,
+    awake::{self, Awake},
     ax::{self, Element, Names},
-    keys, peek, words,
+    keys, peek,
+    picture::foremost_window,
+    words,
 };
 use crate::{
     Act, Asked, Key, Look, Outcome, Part, Refusal, Report, Target, difference, model::is_a_switch,
@@ -369,8 +371,11 @@ impl Hand {
         self.came_forward = false;
         let before = self.look()?;
         let page = self.chromium || before.parts.iter().any(|p| p.role == "WebArea");
-        if page && self.staying.is_none() && !self.in_front() {
-            self.staying = Awake::new(self.pid);
+        if page && !self.in_front() {
+            match &mut self.staying {
+                Some(awake) => awake.again(),
+                none => *none = Awake::new(self.pid),
+            }
         }
         let mut aim = None;
         let mut blind = false;
@@ -379,6 +384,12 @@ impl Hand {
                 let (part, element) = self.find(&before, part, can_be_pressed)?;
                 blind = part.doubtful;
                 self.press(&part, &element)?;
+            }
+            Act::PressAt { x, y } => {
+                let window = foremost_window(self.pid);
+                let window = window.ok_or(Refusal::NoSuchPart)?;
+                let at = (window.frame.x + x, window.frame.y + y);
+                self.click(at)?;
             }
             Act::Write { part, text } => {
                 let (part, element) = self.find(&before, part, words::takes_text)?;
@@ -685,7 +696,22 @@ impl Hand {
         if part.role == "StaticText" && ax::actions(element).iter().any(|a| a == "AXPress") {
             return sent(ax::perform(element, "AXPress", PRESS_ANSWER_WITHIN));
         }
-        Err(Refusal::CannotPress)
+        // Drawn by the app for a pointer alone.
+        let (x, y, w, h) = ax::frame(element).ok_or(Refusal::CannotPress)?;
+        self.click((x + w / 2.0, y + h / 2.0))
+    }
+
+    /// Clicks a point of the screen in the app's own window that lies there,
+    /// whatever other windows cover it.
+    fn click(&mut self, at: (f64, f64)) -> Result<(), Refusal> {
+        let windows = peek::windows().into_iter();
+        let window = windows
+            .filter(|w| w.owner == self.pid)
+            .find(|w| w.frame.holds(at));
+        let window = window.ok_or(Refusal::CannotPress)?;
+        let at = (at.0 - window.frame.x, at.1 - window.frame.y);
+        self.awake(|hand| awake::click(hand.pid, window.number as isize, at));
+        Ok(())
     }
 
     pub(super) fn press(&mut self, part: &Part, element: &Element) -> Result<(), Refusal> {

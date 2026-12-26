@@ -18,15 +18,21 @@ const MENU_BAR: f64 = 40.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Frame {
-    x: f64,
-    y: f64,
-    w: f64,
-    h: f64,
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
 }
 
 impl Frame {
-    fn holds(&self, (x, y): (f64, f64)) -> bool {
+    pub fn holds(&self, (x, y): (f64, f64)) -> bool {
         x > self.x && x < self.x + self.w && y > self.y && y < self.y + self.h
+    }
+    fn shared_with(&self, other: &Self) -> Option<Self> {
+        let (x, y) = (self.x.max(other.x), self.y.max(other.y));
+        let w = (self.x + self.w).min(other.x + other.w) - x;
+        let h = (self.y + self.h).min(other.y + other.h) - y;
+        (w > 0.0 && h > 0.0).then_some(Self { x, y, w, h })
     }
     /// The four corners, a point inside.
     fn corners(&self) -> [(f64, f64); 4] {
@@ -56,10 +62,11 @@ pub fn into_sight(app: &Element, pid: i32, moved: &mut Vec<Moved>) -> Sight {
     let Some((frame, above)) = foremost(pid) else {
         return Sight::Covered;
     };
-    if !covered(frame, &above) || peeks(frame, &above) {
+    let displays = displays();
+    if !covered(frame, &above, &displays) || peeks(frame, &above, &displays) {
         return Sight::Clear;
     }
-    let Some(to) = place(frame, &above, &displays()) else {
+    let Some(to) = place(frame, &above, &displays) else {
         return Sight::Covered;
     };
     let windows = ax::value(app, "AXWindows").map(|w| ax::elements(&w));
@@ -84,7 +91,10 @@ pub fn into_sight(app: &Element, pid: i32, moved: &mut Vec<Moved>) -> Sight {
 }
 
 pub fn is_covered(pid: i32) -> bool {
-    foremost(pid).is_none_or(|(frame, above)| covered(frame, &above) && !peeks(frame, &above))
+    let displays = displays();
+    foremost(pid).is_none_or(|(frame, above)| {
+        covered(frame, &above, &displays) && !peeks(frame, &above, &displays)
+    })
 }
 
 /// Puts back what stands where it was put. A window the person has moved since
@@ -99,16 +109,33 @@ pub fn back(moved: &mut Vec<Moved>) {
     }
 }
 
-/// The app's foremost window and all windows before it. Only owners and frames
-/// are read, no titles.
+/// The app's foremost window and all windows before it.
 fn foremost(pid: i32) -> Option<(Frame, Vec<Frame>)> {
+    let windows = windows();
+    let at = windows.iter().position(|w| w.owner == pid)?;
+    let above = windows[..at].iter().map(|w| w.frame).collect();
+    Some((windows[at].frame, above))
+}
+
+pub struct Window {
+    pub owner: i32,
+    pub number: i32,
+    pub frame: Frame,
+}
+
+/// The windows on the screen from the front to the back. Only owners, numbers
+/// and frames are read, no titles.
+pub fn windows() -> Vec<Window> {
     let list = CGWindowListCopyWindowInfo(
         CGWindowListOption::OptionOnScreenOnly | CGWindowListOption::ExcludeDesktopElements,
         0,
-    )?;
+    );
+    let Some(list) = list else {
+        return Vec::new();
+    };
     let list: CFRetained<CFArray<CFDictionary<CFString, CFType>>> =
         unsafe { CFRetained::cast_unchecked(list) };
-    let mut above = Vec::new();
+    let mut found = Vec::new();
     for window in list.iter() {
         let number = |key: &'static str| {
             let value = window.get(&CFString::from_static_str(key))?;
@@ -120,12 +147,17 @@ fn foremost(pid: i32) -> Option<(Frame, Vec<Frame>)> {
         let Some(frame) = frame_of(&window) else {
             continue;
         };
-        if number("kCGWindowOwnerPID") == Some(f64::from(pid)) {
-            return Some((frame, above));
+        let whole = |key| number(key).map(|n| n as i32);
+        if let (Some(owner), Some(number)) = (whole("kCGWindowOwnerPID"), whole("kCGWindowNumber"))
+        {
+            found.push(Window {
+                owner,
+                number,
+                frame,
+            });
         }
-        above.push(frame);
     }
-    None
+    found
 }
 
 fn frame_of(window: &CFDictionary<CFString, CFType>) -> Option<Frame> {
@@ -166,7 +198,15 @@ fn displays() -> Vec<Frame> {
 
 /// Between the edges of all windows a point is covered like its neighbours, so
 /// one point of each field tells.
-fn covered(window: Frame, above: &[Frame]) -> bool {
+/// What lies beside the displays nobody sees.
+fn covered(window: Frame, above: &[Frame], displays: &[Frame]) -> bool {
+    let on_display = displays.iter().filter_map(|d| window.shared_with(d));
+    on_display
+        .into_iter()
+        .all(|part| covered_there(part, above))
+}
+
+fn covered_there(window: Frame, above: &[Frame]) -> bool {
     let cuts = |from: f64, to: f64, edges: Vec<f64>| {
         let mut cuts: Vec<f64> = edges
             .into_iter()
@@ -204,9 +244,9 @@ fn open(corner: (f64, f64), above: &[Frame]) -> bool {
     })
 }
 
-fn peeks(window: Frame, above: &[Frame]) -> bool {
+fn peeks(window: Frame, above: &[Frame], displays: &[Frame]) -> bool {
     let mut corners = above.iter().flat_map(Frame::corners);
-    corners.any(|c| window.holds(c) && open(c, above))
+    corners.any(|c| window.holds(c) && open(c, above) && displays.iter().any(|d| d.holds(c)))
 }
 
 /// The nearest place where the window lies under an open corner.
@@ -251,18 +291,35 @@ mod tests {
             frame(0.0, 0.0, 500.0, 900.0),
             frame(500.0, 0.0, 500.0, 900.0),
         ];
-        assert!(covered(frame(100.0, 100.0, 700.0, 600.0), &halves));
-        assert!(!covered(frame(100.0, 100.0, 950.0, 600.0), &halves));
-        assert!(!covered(frame(100.0, 100.0, 700.0, 600.0), &[]));
+        assert!(covered(
+            frame(100.0, 100.0, 700.0, 600.0),
+            &halves,
+            &[SCREEN]
+        ));
+        assert!(!covered(
+            frame(100.0, 100.0, 950.0, 600.0),
+            &halves,
+            &[SCREEN]
+        ));
+        assert!(!covered(frame(100.0, 100.0, 700.0, 600.0), &[], &[SCREEN]));
+    }
+
+    #[test]
+    fn what_lies_beside_the_display_is_not_in_sight() {
+        assert!(covered(
+            frame(1725.0, 100.0, 700.0, 600.0),
+            &[WHOLE],
+            &[SCREEN]
+        ));
     }
 
     #[test]
     fn a_covered_window_goes_under_the_nearest_corner() {
         let window = frame(100.0, 50.0, 1000.0, 700.0);
-        assert!(!peeks(window, &[WHOLE]));
+        assert!(!peeks(window, &[WHOLE], &[SCREEN]));
         let (x, y) = place(window, &[WHOLE], &[SCREEN]).unwrap();
         let there = frame(x, y, window.w, window.h);
-        assert!(peeks(there, &[WHOLE]));
+        assert!(peeks(there, &[WHOLE], &[SCREEN]));
         assert!(y >= SCREEN.y + MENU_BAR);
         // The left one is nearer than the right one.
         assert!(x < 0.0);
@@ -273,7 +330,7 @@ mod tests {
         let small = frame(300.0, 300.0, 400.0, 300.0);
         let window = frame(350.0, 350.0, 200.0, 200.0);
         let (x, y) = place(window, &[small, WHOLE], &[SCREEN]).unwrap();
-        assert!(peeks(frame(x, y, 200.0, 200.0), &[small, WHOLE]));
+        assert!(peeks(frame(x, y, 200.0, 200.0), &[small, WHOLE], &[SCREEN]));
         assert!(!small.holds((x + 100.0, y + 100.0)));
     }
 }

@@ -110,7 +110,7 @@ impl Sample {
 
 type Task = (&'static str, fn(&mut Sample) -> Result<bool, Refusal>);
 
-const TASKS: [Task; 15] = [
+const TASKS: [Task; 16] = [
     ("add an entry in Korean", |s| {
         s.write("Name", "망치 세트")?;
         s.press("Add")?;
@@ -154,13 +154,17 @@ const TASKS: [Task; 15] = [
         Ok(s.truth("shared") == true)
     }),
     ("press a drawn part that is no real button", |s| {
-        if s.name == "swiftui" {
-            // A tap gesture offers the system no action, so nobody but a
-            // pointer can reach it. The hand has to say so.
-            return Ok(s.press("Count me").err() == Some(Refusal::CannotPress));
-        }
+        // In SwiftUI a tap gesture offers the system no action. It takes a click.
         s.press("Count me")?;
         Ok(s.truth("count") == 1)
+    }),
+    ("press a point of a drawing", |s| {
+        if s.name == "swiftui" {
+            return Ok(true);
+        }
+        // The upper right corner of the page, below the title bar.
+        s.hand.act(&Act::PressAt { x: 670.0, y: 60.0 })?;
+        Ok(s.truth("map") == 1)
     }),
     ("open a dialog and cancel it", |s| {
         let opened = s.press("Remove all")?;

@@ -36,6 +36,21 @@ impl Hand {
         element: &Element,
         option: &str,
     ) -> Result<(), Refusal> {
+        // Another app coming to the front can shut the menu before the choice
+        // counts. Choosing the same once more repeats nothing.
+        match self.choose_once(before, part, element, option) {
+            Err(Refusal::NotTaken { .. }) => self.choose_once(before, part, element, option),
+            result => result,
+        }
+    }
+
+    fn choose_once(
+        &mut self,
+        before: &Look,
+        part: &Part,
+        element: &Element,
+        option: &str,
+    ) -> Result<(), Refusal> {
         let known: HashSet<u32> = before.parts.iter().map(|p| p.id).collect();
         let (look, items) = self.open_menu(part, element, &known)?;
         let picked = items.iter().find(|p| p.name == option);
@@ -120,7 +135,13 @@ impl Hand {
             Err(Refusal::NoSuchOption { switched_off, .. }) => !switched_off.is_empty(),
             _ => false,
         };
-        let result = self.menu_once(before, element, path);
+        // A command of a menu can be on and still do nothing while the app is not
+        // the active one. Only to read the entries it need not be woken.
+        let result = if path.is_empty() {
+            self.menu_once(before, element, path)
+        } else {
+            self.awake(|hand| hand.menu_once(before, element, path))
+        };
         if !held_back(&result) {
             return result;
         }

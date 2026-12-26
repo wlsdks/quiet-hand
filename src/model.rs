@@ -62,11 +62,18 @@ pub enum Target {
     },
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "act", rename_all = "snake_case")]
 pub enum Act {
     Press {
         part: Target,
+    },
+    /// Presses a point of the foremost window, counted from its upper left corner
+    /// in points as macOS counts them. For what is drawn and no part: a map, a
+    /// canvas. The pointer does not move.
+    PressAt {
+        x: f64,
+        y: f64,
     },
     /// Replaces the whole text of a field.
     Write {
