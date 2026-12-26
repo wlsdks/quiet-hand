@@ -438,7 +438,7 @@ impl Hand {
 
     /// Presses the part, or what it lies in: a person clicks the words on a
     /// button and the text in a row.
-    pub(super) fn press(&mut self, part: &Part, element: &Element) -> Result<(), Refusal> {
+    pub(super) fn press_here(&mut self, part: &Part, element: &Element) -> Result<(), Refusal> {
         let mut here = element.clone();
         for step in 0..=MOST_STEPS_OUT {
             let actions = ax::actions(&here);
@@ -474,6 +474,16 @@ impl Hand {
             return sent(ax::perform(element, "AXPress", PRESS_ANSWER_WITHIN));
         }
         Err(Refusal::CannotPress)
+    }
+
+    pub(super) fn press(&mut self, part: &Part, element: &Element) -> Result<(), Refusal> {
+        // Only the system's own menus have entries that can be picked.
+        let of_a_menu =
+            part.role == "MenuItem" && ax::actions(element).iter().any(|a| a == "AXPick");
+        if of_a_menu {
+            return self.with_the_front(|hand| hand.press_here(part, element));
+        }
+        self.press_here(part, element)
     }
 
     fn offer(&self, element: &Element, name: &str) -> Result<(), Refusal> {

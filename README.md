@@ -3,14 +3,22 @@
 Lets a program look at a Mac app and press it **from behind**. The person keeps the mouse, the keyboard and the
 front window.
 
-- **No pointer, no keys.** It sends no mouse or key event. It asks the app itself, through the public
-  accessibility calls of macOS.
+- **No pointer.** It sends no mouse event and never moves the pointer. It asks the app itself, through the public
+  accessibility calls of macOS. The few keys it can press (Enter, Escape, Tab, arrows and the like) go to that app
+  alone, not to what the person has in front.
+- **The front stays with the person.** If an app brings itself forward, for a dialog say, the person's app is put
+  back at once, and the answer says so (`came_forward`). Some apps take a menu command only while they are in front;
+  with `may_borrow_the_front` the app may be there for about half a second, and only while nobody has touched the
+  mouse or the keyboard for a second. Without it such a command is refused or changes nothing, and the answer says
+  that.
 - **It looks again after every act.** An app often answers "done" and has done nothing. The answer is what the app
   shows differently afterwards: `changed`, `nothing_changed` or `unknown`. It never says that something works.
 - **It refuses with a reason.** A part that is switched off, a name that two parts share, an entry a menu does not
   have (with the ones it has), an app the person is using right now.
+- **It does not write over what it cannot read.** A note with drawn boxes or pictures is not replaced as a whole.
 - **Passwords stay unread.** The value of a password field is never asked for, and nothing is written into one.
-- **Text of the app is data.** It is quoted and cut to 80 characters, so a label cannot pose as a line of its own.
+- **Text of the app is data.** It is quoted and cut (a label at 160 characters, a text
+  field at 2,000), so a label cannot pose as a line of its own.
 
 macOS only so far. Early: the interface will change.
 
@@ -34,7 +42,10 @@ println!("{:?}\n{}", report.outcome, change_as_text(&report.change));
 
 `quiet-hand <pid>` does the same line by line in JSON: `{"look":true}`, `{"act":"press","part":12}`,
 `{"act":"write","part":{"name":"Name"},"text":"Saw"}`, `{"act":"choose","part":7,"option":"Machine"}`,
-`{"act":"menu","path":["File","Save"]}`.
+`{"act":"menu","path":["File","Save"]}`. The other acts are `set` (say how a control shall be, such as `"to":"on"`),
+`append`, `mark`, `menu_of` (the menu of a right click), `offer` and `key`; `{"picture":"/path/file.png"}` writes a
+picture of the app's own window, for which macOS needs the permission to record the screen.
+`--may-borrow-the-front` allows what is said above.
 
 ## Permission
 

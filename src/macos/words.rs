@@ -56,6 +56,11 @@ pub fn append(part: &Part, element: &Element, text: &str) -> Result<(), Refusal>
     may_write(part, element)?;
     give_focus(element);
     let before = now(element);
+    // A new line after a text that ends its last one needs no second break.
+    let text = match text.strip_prefix('\n') {
+        Some(line) if before.is_empty() || before.ends_with('\n') => line,
+        _ => text,
+    };
     // The system counts as UTF-16 does.
     ax::mark(element, before.encode_utf16().count() as isize, 0).map_err(ax::refusal)?;
     ax::set(element, "AXSelectedText", &CFString::from_str(text)).map_err(ax::refusal)?;

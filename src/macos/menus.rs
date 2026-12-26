@@ -17,6 +17,9 @@ use crate::{Look, Part, Refusal};
 const MOST_STEPS_OUT: usize = 8;
 /// The longest the app may be in front for one command.
 const LONGEST_BORROWED: Duration = Duration::from_millis(900);
+const FRONT_COMES_WITHIN: Duration = Duration::from_millis(300);
+/// A command starts after its menu has closed and needs the front until then.
+const COMMAND_RUNS_WITHIN: Duration = Duration::from_millis(150);
 
 impl Hand {
     /// A choice counts once the menu has closed and the button shows it: the
@@ -48,7 +51,7 @@ impl Hand {
             });
         };
         let element_of_item = self.parts[&item.id].clone();
-        self.press(item, &element_of_item)?;
+        self.press_here(item, &element_of_item)?;
         // A menu of commands, unlike a choice, shows no value of its own.
         if part.value.is_none() {
             return Ok(());
@@ -175,25 +178,41 @@ impl Hand {
         Err(Refusal::NoMenu)
     }
 
-    /// Tries until `act` says that it could, then gives the front back.
+    /// Tries a command that is switched off from behind once more in front.
     fn in_front_for_a_moment(
         &mut self,
         act: impl Fn(&mut Self) -> Option<Result<(), Refusal>>,
     ) -> Result<(), Refusal> {
-        if !self.may_borrow_the_front || !keys::hands_are_off() {
-            return Err(Refusal::SwitchedOff);
+        self.with_the_front(|hand| {
+            let started = Instant::now();
+            while hand.borrowing && started.elapsed() < LONGEST_BORROWED {
+                if let Some(result) = act(hand) {
+                    return result;
+                }
+                sleep(BETWEEN_LOOKS);
+            }
+            Err(Refusal::SwitchedOff)
+        })
+    }
+
+    /// Runs `act` with the app in front if that is allowed and nobody is using
+    /// the mouse or the keyboard, and gives the front back. Apps send many
+    /// commands to the window in front, and from behind they reach nothing.
+    pub(super) fn with_the_front<T>(&mut self, act: impl FnOnce(&mut Self) -> T) -> T {
+        if self.borrowing || !self.may_borrow_the_front || !keys::hands_are_off() {
+            return act(self);
         }
         self.borrowing = true;
-        let _ = ax::set_true(&self.app.clone(), "AXFrontmost");
+        let _ = ax::set_true(&self.app, "AXFrontmost");
         let started = Instant::now();
-        let mut result = None;
-        while result.is_none() && started.elapsed() < LONGEST_BORROWED {
+        while !self.in_front() && started.elapsed() < FRONT_COMES_WITHIN {
             sleep(BETWEEN_LOOKS);
-            result = act(self);
         }
+        let result = act(self);
+        sleep(COMMAND_RUNS_WITHIN);
         self.borrowing = false;
         self.give_the_front_back();
-        result.unwrap_or(Err(Refusal::SwitchedOff))
+        result
     }
 
     /// `menu` holds the menu and all its entries, those of inner menus deeper.
@@ -293,7 +312,7 @@ impl Hand {
                 .then(|| sent(ax::perform(&here, "AXPress", PRESS_ANSWER_WITHIN)))
             });
         }
-        sent(ax::perform(&here, "AXPress", PRESS_ANSWER_WITHIN))
+        self.with_the_front(|_| sent(ax::perform(&here, "AXPress", PRESS_ANSWER_WITHIN)))
     }
 }
 
