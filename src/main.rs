@@ -10,6 +10,7 @@ quiet-hand apps                                the apps that are open, by the na
 quiet-hand <pid>                               serve a script, one JSON request per line
 quiet-hand --version
 
+--no-marks               no frame around the app that is worked, and no pointer
 --may-borrow-the-front   an app may be in front for a moment, for a command that is off otherwise";
 
 #[cfg(target_os = "macos")]
@@ -19,12 +20,14 @@ fn main() -> std::process::ExitCode {
     use serve::{allowed::Allowed, lines, mcp, store::Store, tools};
 
     let mut borrow = false;
+    let mut marks = true;
     let mut apps = Vec::new();
     let mut rest = Vec::new();
     let mut words = std::env::args().skip(1);
     while let Some(word) = words.next() {
         match word.as_str() {
             "--may-borrow-the-front" => borrow = true,
+            "--no-marks" => marks = false,
             "--app" => match words.next() {
                 Some(app) => apps.push(app),
                 None => return wrong("--app needs a name"),
@@ -44,10 +47,15 @@ fn main() -> std::process::ExitCode {
             on_a_signal(move || closing.close());
             let apps = Allowed::new(apps).pinned();
             let mut tools = tools::MacApps::new(apps, store, halt, borrow);
+            if marks {
+                tools.show_marks();
+            }
             tools.wake_the_open_ones();
             let input = std::io::BufReader::new(std::io::stdin());
             mcp::serve(&mut tools, &door, requests, input, std::io::stdout());
         }
+        // Started by the server itself, and ends with it.
+        ["marks"] => quiet_hand::draw_marks(std::io::stdin()),
         ["apps"] => println!("{}", tools::open_apps()),
         ["--version" | "-V"] => println!("quiet-hand {}", env!("CARGO_PKG_VERSION")),
         ["--help" | "-h"] => println!("{USAGE}"),

@@ -91,7 +91,10 @@ impl Server {
         let mut command = Command::new(env!("CARGO_BIN_EXE_quiet-hand"));
         command.arg("mcp").env("QUIET_HAND_HOME", &room.0);
         for app in apps {
-            command.args(["--app", app]);
+            match app.starts_with("--") {
+                true => command.arg(app),
+                false => command.args(["--app", app]),
+            };
         }
         let mut child = command
             .stdin(Stdio::piped())
@@ -243,6 +246,40 @@ fn a_late_dialog_and_a_window_that_goes() {
     let closed = hand.call("menu", json!({"path": ["File", "Close Window"]}));
     println!("{closed:?}");
     assert!(closed.is_ok());
+}
+
+/// The frame and the pointer lie directly above the app, so what covers the app covers them.
+#[test]
+#[ignore = "needs a Mac's accessibility permission and the built samples"]
+fn the_person_sees_where_the_hand_works() {
+    let room = Room::new("marks");
+    let app = room.app(&[]);
+    let marks = || {
+        let program = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("fixtures/build/marks");
+        let told = Command::new(program).arg(app.0.id().to_string()).output();
+        String::from_utf8(told.unwrap().stdout).unwrap()
+    };
+    let mut hand = Server::start(&room, &["com.github.Electron"]);
+    hand.wait_for("Remove all");
+    assert_eq!(marks(), "", "a look shows nothing");
+    hand.call("press", json!({"part": "Save"})).unwrap();
+    sleep(Duration::from_millis(700));
+    let first = marks();
+    assert!(first.starts_with("frame\npointer "), "{first}");
+    hand.call("press", json!({"part": "Add"})).unwrap();
+    sleep(Duration::from_millis(700));
+    let second = marks();
+    assert!(second.starts_with("frame\npointer "), "{second}");
+    assert_ne!(first, second);
+    // The marks end with the server, also when it is killed.
+    drop(hand);
+    sleep(Duration::from_millis(500));
+    assert_eq!(marks(), "");
+
+    let mut hand = Server::start(&room, &["com.github.Electron", "--no-marks"]);
+    hand.wait_for("Remove all");
+    hand.call("press", json!({"part": "Add"})).unwrap();
+    assert_eq!(marks(), "");
 }
 
 /// No permission is needed for this: nothing is reached.

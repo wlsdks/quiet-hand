@@ -3,6 +3,7 @@ mod awake;
 mod ax;
 mod hand;
 mod keys;
+mod marks;
 mod menus;
 mod peek;
 mod picture;
@@ -13,6 +14,7 @@ use serde::Serialize;
 
 pub use apps::{App, installed, open, running, running_in_sight};
 pub use hand::{Hand, wake};
+pub use marks::{Doing, Marks, draw as draw_marks};
 pub use picture::{Pictured, picture, pictured};
 pub use ways::{Ended, Went};
 

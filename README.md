@@ -47,6 +47,10 @@ You need a Mac with Apple silicon and an AI app that takes MCP servers.
 
 Then ask in plain words: "Add milk to my shopping list in Reminders."
 
+While it works, the app gets a green frame, and a small pointer marked "AI" shows where it presses. Both are only pictures:
+your own pointer stays yours, clicks go through them, and they lie behind whatever covers the app. They go 12 seconds after
+the last act. `--no-marks` leaves them out.
+
 ## Safety
 
 - **Closed unless you open it.** Without `--app` nothing is reached, not even read. The AI cannot add an app.

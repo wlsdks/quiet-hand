@@ -1,6 +1,6 @@
 use std::{
     collections::{HashMap, HashSet, VecDeque},
-    sync::{Arc, atomic::AtomicBool},
+    sync::{Arc, atomic::AtomicBool, mpsc::SyncSender},
     thread::sleep,
     time::{Duration, Instant},
 };
@@ -10,7 +10,9 @@ use objc2_application_services::AXError;
 use super::{
     awake::{self, Awake},
     ax::{self, Element, Names},
-    keys, peek,
+    keys,
+    marks::{self, Doing},
+    peek,
     picture::foremost_window,
     words,
 };
@@ -129,6 +131,8 @@ pub struct Hand {
     /// Refuse an act if something has come up since the one before. For acts in a row
     /// that were thought out together: a dialog can be late.
     pub wary: bool,
+    /// Is told what the hand is about to do, for a picture of it.
+    pub marks: Option<SyncSender<Doing>>,
     /// Set it from another thread, and a way stops before its next step.
     pub halt: Arc<AtomicBool>,
     /// Refuse to act while the person has the app in front.
@@ -198,6 +202,7 @@ impl Hand {
             forgotten: 0,
             after: None,
             wary: false,
+            marks: None,
             halt: Arc::default(),
             leave_front_app_alone: true,
             may_borrow_the_front: false,
@@ -270,6 +275,19 @@ impl Hand {
         if sight == peek::Sight::JustMoved {
             sleep(PAGE_CATCHES_UP);
         }
+    }
+
+    /// Tells the picture where the hand goes. Nobody waits for it.
+    fn mark(&self, part: Option<&Element>) {
+        if self.marks.is_some() {
+            let frame = part.and_then(|part| ax::frame(part));
+            self.mark_at(frame.map(|(x, y, w, h)| (x + w / 2.0, y + h / 2.0)));
+        }
+    }
+
+    fn mark_at(&self, at: Option<(f64, f64)>) {
+        let pid = self.pid;
+        marks::tell(self.marks.as_ref(), Doing { pid, at });
     }
 
     /// What the app showed when the last act was over, if it answered.
@@ -440,6 +458,7 @@ impl Hand {
         match act {
             Act::Press { part } => {
                 let (part, element) = self.find(&before, part, can_be_pressed)?;
+                self.mark(Some(&element));
                 meant = Some(part.id);
                 blind = part.doubtful;
                 self.press(&part, &element)?;
@@ -448,27 +467,32 @@ impl Hand {
                 let window = foremost_window(self.pid);
                 let window = window.ok_or(Refusal::NoSuchPart)?;
                 let at = (window.frame.x + x, window.frame.y + y);
+                self.mark_at(Some(at));
                 self.click(at, if *twice { 2 } else { 1 })?;
             }
             Act::Write { part, text } => {
                 let (part, element) = self.find(&before, part, words::takes_text)?;
+                self.mark(Some(&element));
                 meant = Some(part.id);
                 self.write(&part, &element, text)?;
                 aim = Some(Aim::whole(part, text));
             }
             Act::Set { part, to } => {
                 let (part, element) = self.find_control(&before, part, to)?;
+                self.mark(Some(&element));
                 meant = Some(part.id);
                 self.set(&before, &part, &element, to)?;
                 aim = Some(Aim::whole(part, to));
             }
             Act::Mark { part, text } => {
                 let (part, element) = self.find(&before, part, words::takes_text)?;
+                self.mark(Some(&element));
                 meant = Some(part.id);
                 words::mark(&part, &element, text)?;
             }
             Act::Append { part, text } => {
                 let (part, element) = self.find(&before, part, words::takes_text)?;
+                self.mark(Some(&element));
                 meant = Some(part.id);
                 words::append(&part, &element, text)?;
                 aim = Some(Aim {
@@ -478,15 +502,18 @@ impl Hand {
             }
             Act::MenuOf { part, path } => {
                 let (part, element) = self.find(&before, part, |_| true)?;
+                self.mark(Some(&element));
                 meant = Some(part.id);
                 self.menu_of(&before, &element, path)?;
             }
             Act::Offer { part, name } => {
                 let (part, element) = self.find(&before, part, |p| p.offers.contains(name))?;
+                self.mark(Some(&element));
                 meant = Some(part.id);
                 self.offer(&element, name)?;
             }
             Act::Key { key } => {
+                self.mark(None);
                 blind = matches!(key, Key::Space | Key::Enter)
                     && before.parts.iter().any(|p| p.focused && p.doubtful);
                 meant = before.parts.iter().rfind(|p| p.focused).map(|p| p.id);
@@ -494,12 +521,16 @@ impl Hand {
             }
             Act::Choose { part, option } => {
                 let (part, element) = self.find(&before, part, |p| p.pressable)?;
+                self.mark(Some(&element));
                 meant = Some(part.id);
                 self.choose(&before, &part, &element, option)?;
                 // A menu of commands shows no choice of its own.
                 aim = part.value.is_some().then(|| Aim::whole(part, option));
             }
-            Act::Menu { path } => self.menu(path)?,
+            Act::Menu { path } => {
+                self.mark(None);
+                self.menu(path)?;
+            }
         }
         let (mut report, after) = self.settle(&before);
         report.focus = after.as_ref().and_then(|after| {

@@ -13,7 +13,7 @@ use std::{
 };
 
 use quiet_hand::{
-    Act, App, Asked, Ended, Hand, Keep, Look, Outcome, Pictured, Refusal, Report, Stop, Way,
+    Act, App, Asked, Ended, Hand, Keep, Look, Marks, Outcome, Pictured, Refusal, Report, Stop, Way,
     as_text, open, picture, pictured, report_as_text, running_in_sight, wake,
 };
 use serde::Deserialize;
@@ -50,6 +50,8 @@ pub struct MacApps {
     store: Store,
     halt: Arc<AtomicBool>,
     may_borrow_the_front: bool,
+    /// Shows the person which app is being worked, and where.
+    marks: Option<Marks>,
     at_work: HashMap<i32, AtWork>,
     /// What was typed of late, to keep it out of the log.
     typed: Vec<String>,
@@ -81,9 +83,20 @@ impl MacApps {
             store,
             halt,
             may_borrow_the_front,
+            marks: None,
             at_work: HashMap::new(),
             typed: Vec::new(),
         }
+    }
+
+    /// Without a picture the work goes on all the same.
+    pub fn show_marks(&mut self) {
+        let program = std::env::current_exe();
+        self.marks = program.ok().and_then(|program| {
+            let mut program = Command::new(program);
+            program.arg("marks");
+            Marks::start(program).ok()
+        });
     }
 
     /// Has the open apps get ready while the AI app is still thinking.
@@ -109,6 +122,7 @@ impl MacApps {
             let mut hand = Hand::on(pid).map_err(|r| in_words(&r))?;
             hand.halt = Arc::clone(&self.halt);
             hand.may_borrow_the_front = self.may_borrow_the_front;
+            hand.marks = self.marks.as_ref().and_then(Marks::teller);
             let seen = None;
             self.at_work.insert(pid, AtWork { app, hand, seen });
         }

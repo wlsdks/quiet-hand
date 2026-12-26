@@ -20,6 +20,6 @@ pub use way::{Keep, Mark, Proof, Step, Stop, Way};
 
 #[cfg(target_os = "macos")]
 pub use macos::{
-    App, Ended, Hand, Permission, Pictured, Went, installed, open, permission, picture, pictured,
-    running, running_in_sight, wake,
+    App, Doing, Ended, Hand, Marks, Permission, Pictured, Went, draw_marks, installed, open,
+    permission, picture, pictured, running, running_in_sight, wake,
 };
