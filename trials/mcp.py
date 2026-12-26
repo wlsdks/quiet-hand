@@ -17,7 +17,7 @@ ACTS = {
 }
 def schema(props): return {"type": "object", "properties": props, "required": list(props), "additionalProperties": False}
 LOOK = {"name": "look", "description": "What the app shows now: one line per part with its number, role, name and value.", "inputSchema": schema({})}
-PICTURE = {"name": "picture", "description": "A picture of the window. Only for what a look cannot tell, such as a drawn box, a map or a colour; it can be blank while other windows cover the app.", "inputSchema": schema({})}
+PICTURE = {"name": "picture", "description": "A picture of the window. Only for what a look cannot tell, such as a drawn box, a map or a colour; it can be blank while other windows cover the app. A box that a picture shows and a look does not is often reached with key tab from the part before it.", "inputSchema": schema({})}
 TOOLS = [LOOK] + [{"name": n, "description": d, "inputSchema": schema(p)} for n, (d, p) in ACTS.items()] + [PICTURE]
 SAYS = {"changed": "the app shows a change", "nothing_changed": "sent, and nothing visible changed", "unknown": "the app stopped answering; it may have happened"}
 def ask(request):

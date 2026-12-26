@@ -10,7 +10,9 @@ use super::{
     ax::{self, Element, Names},
     keys, words,
 };
-use crate::{Act, Key, Look, Outcome, Part, Refusal, Report, Target, difference};
+use crate::{
+    Act, Key, Look, Outcome, Part, Refusal, Report, Target, difference, model::is_a_switch,
+};
 
 const MOST_PARTS: usize = 5_000;
 const LONGEST_LOOK: Duration = Duration::from_secs(5);
@@ -231,7 +233,7 @@ impl Hand {
                 words::write(&part, &element, text)?;
             }
             Act::Set { part, to } => {
-                let (part, element) = self.find_control(&before, part)?;
+                let (part, element) = self.find_control(&before, part, to)?;
                 self.set(&before, &part, &element, to)?;
             }
             Act::Mark { part, text } => {
@@ -389,7 +391,12 @@ impl Hand {
 
     /// A page often shows a label and beside it a control without a name. The
     /// label then stands for the first control after it.
-    fn find_control(&self, look: &Look, target: &Target) -> Result<(Part, Element), Refusal> {
+    fn find_control(
+        &self,
+        look: &Look,
+        target: &Target,
+        to: &str,
+    ) -> Result<(Part, Element), Refusal> {
         let can =
             |p: &Part| words::takes_text(p) || is_a_switch(&p.role) || p.role == "PopUpButton";
         let found = match self.find(look, target, can) {
@@ -404,9 +411,18 @@ impl Hand {
         if can(&found.0) {
             return Ok(found);
         }
+        // A button is no label: what comes after it is something else.
+        if found.0.pressable && found.0.role != "StaticText" {
+            return Err(Refusal::CannotWrite);
+        }
         let at = look.parts.iter().position(|p| p.id == found.0.id);
         let after = look.parts.iter().skip(at.unwrap_or_default() + 1);
         match after.take(MOST_PARTS_TO_CONTROL).find(|p| can(p)) {
+            // Who says "off" means a box; the app may hide it, and the next
+            // field is not it.
+            Some(control) if matches!(to, "on" | "off") && words::takes_text(control) => {
+                Err(Refusal::CannotWrite)
+            }
             Some(control) if control.name.is_empty() || control.name == found.0.name => {
                 self.find(look, &Target::Id(control.id), can)
             }
@@ -574,10 +590,6 @@ pub(super) fn sent(result: Result<(), AXError>) -> Result<(), Refusal> {
 
 fn is_a_row(role: &str) -> bool {
     matches!(role, "Row" | "Cell")
-}
-
-fn is_a_switch(role: &str) -> bool {
-    matches!(role, "CheckBox" | "RadioButton" | "Switch" | "Toggle")
 }
 
 fn on_or_off(value: &str) -> String {

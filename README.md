@@ -75,10 +75,18 @@ often the sample came to the front.
 | One look | 45 parts: 4 ms; 3,617 parts: 184 ms (median of 20) |
 | One act with the look after it | mostly 0.2 to 0.4 s; a pop-up menu 0.3 to 0.7 s, once 2.2 s |
 
-The crate was built against these same tasks, so they show that they work, not how it does on an app it has never
-seen. On a real one, a copy of Ontology Atlas, 18 of 20 tasks
-reached their end and one ended the page ([trial](trials/2026-12-26-atlas.md)). Not tried yet: other real apps, the
-permission limited to chosen apps, a person typing meanwhile.
+The crate was built against these same tasks, so they show that they work, not how it does elsewhere. On three real apps
+it was not made for, with tasks and scoring fixed beforehand by somebody who had not seen it
+([trial](trials/2026-12-26-unseen-apps.md)):
+
+| New tasks done | quiet-hand | agent-desktop 1.4.1 | Cua Driver 0.86.0 |
+|---|---|---|---|
+| From behind only | 39 of 45 (27 before the repairs) | 32 of 45 | 37 of 45 |
+| Front allowed | 29 of 30 | 30 of 30 | 30 of 30 |
+| Median time from behind, model cost of one run | 20 s, $0.11 | 37 s, $0.43 | 32 s, $0.19 |
+
+39 against 37 is no shown lead. On a copy of Ontology Atlas 18 of 20 tasks reached their end
+([trial](trials/2026-12-26-atlas.md)). Not tried yet: the permission limited to chosen apps, a person typing meanwhile.
 
 ## What it cannot do
 

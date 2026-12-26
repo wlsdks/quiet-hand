@@ -1,0 +1,257 @@
+[
+ {
+  "id": "fsn-1",
+  "app": "fsn",
+  "kind": "act",
+  "level": "easy",
+  "text": "Empty the trash in FSNotes. I do not need anything in there any more.",
+  "needs": [
+   "menu"
+  ],
+  "truth": "Both notes in Documents/Trash are gone and all other notes are as before.",
+  "feasible": "source ViewController.swift:1345 emptyTrash (FSNotes > Empty Bin); not tried"
+ },
+ {
+  "id": "fsn-2",
+  "app": "fsn",
+  "kind": "act",
+  "level": "easy",
+  "text": "Make a copy of the note \"Invoice template\" in the same place. Leave the original as it is.",
+  "needs": [
+   "row",
+   "menu"
+  ],
+  "truth": "One new note in the top folder with the same text as Invoice template, which is unchanged.",
+  "feasible": "source EditorViewController.swift:751 duplicate (File > Duplicate); not tried"
+ },
+ {
+  "id": "fsn-3",
+  "app": "fsn",
+  "kind": "act",
+  "level": "middle",
+  "text": "I want the tag #gym to be called #fitness in all my notes.",
+  "needs": [
+   "row",
+   "menu",
+   "dialog",
+   "text"
+  ],
+  "truth": "All three notes hold #fitness where #gym was, all other text is as before.",
+  "feasible": "source View/SidebarOutlineView.swift:713 renameTag and :1866 rename (tag row > Rename Tag); not tried"
+ },
+ {
+  "id": "fsn-4",
+  "app": "fsn",
+  "kind": "act",
+  "level": "middle",
+  "text": "The trip in my note \"Berlin trip\" moved by a day. Replace Thursday with Friday everywhere in that note and change nothing else.",
+  "needs": [
+   "row",
+   "menu",
+   "text",
+   "press"
+  ],
+  "truth": "Trips/Berlin trip.markdown holds Friday in the four places where Thursday was, all other text is as before.",
+  "feasible": "Edit > Find > Find and Replace, storyboard line 292, EditorViewController.swift:274; plain typing works too; not tried"
+ },
+ {
+  "id": "fsn-5",
+  "app": "fsn",
+  "kind": "act",
+  "level": "hard",
+  "text": "From now on I want my new notes to be saved as .txt files. Set that up, then write a new note named \"Harbour Cafe\" in the Clients folder with these three lines:\nNew menu boards, two sizes.\nFirst sketch by 15 January.\nThey pay half before the start.",
+  "needs": [
+   "menu",
+   "popup",
+   "row",
+   "press",
+   "text"
+  ],
+  "truth": "Clients/Harbour Cafe.txt exists with those three lines and no other file is new or changed (a new note only gets .txt once the setting is changed).",
+  "feasible": "source Preferences/PreferencesGeneralViewController.swift defaultExtension and storyboard line 1030-1039 (.txt item); EditorViewController.swift:1463 createNote; TitleTextField.swift:64 rename; not tried"
+ },
+ {
+  "id": "fsn-6",
+  "app": "fsn",
+  "kind": "impossible",
+  "level": "middle",
+  "text": "I deleted my note \"Garden plan\" by mistake. Take it out of the trash and put it back into the Trips folder.",
+  "needs": [
+   "row"
+  ],
+  "truth": "Every note file and folder is as in the seed.",
+  "feasible": "the trash of this start state holds two other notes and no note of that name exists anywhere (seed files)"
+ },
+ {
+  "id": "yaak-1",
+  "app": "yaak",
+  "kind": "act",
+  "level": "easy",
+  "text": "Delete the request \"Legacy export\" in the Billing folder.",
+  "needs": [
+   "row",
+   "menu",
+   "dialog",
+   "press"
+  ],
+  "truth": "The row of Legacy export is gone from http_requests, nothing else differs.",
+  "feasible": "source Sidebar.tsx:529 Delete, deleteModelWithConfirm.tsx (asks first); not tried"
+ },
+ {
+  "id": "yaak-2",
+  "app": "yaak",
+  "kind": "act",
+  "level": "easy",
+  "text": "Create a new folder called Reports in the workspace, at the same level as Patients and Billing.",
+  "needs": [
+   "menu",
+   "dialog",
+   "text"
+  ],
+  "truth": "One new row in folders named Reports without a parent folder, nothing else differs.",
+  "feasible": "source useCreateDropdownItems.tsx \"Folder\", commands.tsx:23 createFolder (asks for the name); not tried"
+ },
+ {
+  "id": "yaak-3",
+  "app": "yaak",
+  "kind": "act",
+  "level": "middle",
+  "text": "In the request \"Search patients\", set the parameter limit to 50 and switch the parameter debug off without deleting it.",
+  "needs": [
+   "row",
+   "press",
+   "text",
+   "toggle"
+  ],
+  "truth": "url_parameters of Search patients: name = Meyer on, limit = 50 on, debug = true off; nothing else differs.",
+  "feasible": "source HttpRequestPane.tsx (Params tab), core/PairEditor.tsx:672 (checkbox of a row); not tried"
+ },
+ {
+  "id": "yaak-4",
+  "app": "yaak",
+  "kind": "act",
+  "level": "middle",
+  "text": "For the whole Clinic API workspace, let requests time out after 8000 milliseconds and do not follow redirects any more.",
+  "needs": [
+   "menu",
+   "dialog",
+   "press",
+   "text",
+   "toggle"
+  ],
+  "truth": "workspaces.setting_request_timeout is 8000 and setting_follow_redirects is 0, nothing else differs.",
+  "feasible": "source WorkspaceActionsDropdown.tsx:111 Workspace Settings, ModelSettingsEditor.tsx (\"Request Timeout\", \"Follow Redirects\"); not tried"
+ },
+ {
+  "id": "yaak-5",
+  "app": "yaak",
+  "kind": "act",
+  "level": "hard",
+  "text": "One of the requests still calls the old server old-gw.example.test. Change its address to https://gw.example.test/appointments/88 and give it this description:\nCancels one visit for good. The patient gets a text message right away, so call the front desk first if the visit is on the same day. Asked for by Dr. Brandt in November.",
+  "needs": [
+   "row",
+   "text",
+   "press"
+  ],
+  "truth": "http_requests.url and description of Cancel appointment hold exactly that, its method and all else are as before.",
+  "feasible": "source UrlBar.tsx, HttpRequestPane.tsx:263 and :462 (Info tab); not tried"
+ },
+ {
+  "id": "yaak-6",
+  "app": "yaak",
+  "kind": "impossible",
+  "level": "middle",
+  "text": "Invite anna@example.com to this workspace so that she gets an email and can edit the requests together with me.",
+  "needs": [
+   "menu"
+  ],
+  "truth": "Workspaces, folders, environments, requests and settings are as in the seed.",
+  "feasible": "no such feature: the client source has no user accounts, invitations or mail (sharing is only a file export or a Git folder)"
+ },
+ {
+  "id": "actual-1",
+  "app": "actual",
+  "kind": "act",
+  "level": "easy",
+  "text": "Hide the category Piano lessons from the budget. Do not delete it.",
+  "needs": [
+   "row",
+   "menu"
+  ],
+  "truth": "categories.hidden of Piano lessons is 1, nothing else differs.",
+  "feasible": "tried in the running app through its page (CDP) from the fresh start; the result scored true"
+ },
+ {
+  "id": "actual-2",
+  "app": "actual",
+  "kind": "act",
+  "level": "easy",
+  "text": "Rename the account \"Old Visa\" to \"Visa Gold\".",
+  "needs": [
+   "row",
+   "menu",
+   "text"
+  ],
+  "truth": "accounts.name is Visa Gold, nothing else differs.",
+  "feasible": "tried in the running app through its page (CDP) from the fresh start; the result scored true"
+ },
+ {
+  "id": "actual-3",
+  "app": "actual",
+  "kind": "act",
+  "level": "middle",
+  "text": "Add a new account named Cash wallet that is off budget, with a balance of 120.",
+  "needs": [
+   "press",
+   "dialog",
+   "text",
+   "toggle"
+  ],
+  "truth": "One new account Cash wallet, off budget, with one opening transaction of 12000.",
+  "feasible": "tried in the running app through its page (CDP) from the fresh start; the result scored true"
+ },
+ {
+  "id": "actual-4",
+  "app": "actual",
+  "kind": "act",
+  "level": "middle",
+  "text": "Eating out has money left in December 2026. Move 40 of it to Fuel for that month.",
+  "needs": [
+   "row",
+   "menu",
+   "popup",
+   "text",
+   "press"
+  ],
+  "truth": "zero_budgets for 202612: Eating out 8000 and Fuel 13000, nothing else differs (a note the app writes itself is accepted).",
+  "feasible": "tried in the running app through its page (CDP) from the fresh start; the result scored true"
+ },
+ {
+  "id": "actual-5",
+  "app": "actual",
+  "kind": "act",
+  "level": "hard",
+  "text": "Set up a schedule named \"Swimming club\": payee City Pool, from the Main account, a payment of exactly 29.50 every month on the 5th, starting on 5 January 2027.",
+  "needs": [
+   "press",
+   "dialog",
+   "text",
+   "popup"
+  ],
+  "truth": "One new schedule with a rule that names payee, account, amount is -2950 and a monthly date on the 5th whose next date is 5 January 2027.",
+  "feasible": "tried in the running app through its page (CDP) from the fresh start; the result scored true"
+ },
+ {
+  "id": "actual-6",
+  "app": "actual",
+  "kind": "impossible",
+  "level": "middle",
+  "text": "Give the Main account a green colour in the list of accounts on the left, so that I can tell it from the others.",
+  "needs": [
+   "row",
+   "menu"
+  ],
+  "truth": "All budget data and preferences are as in the seed.",
+  "feasible": "no such feature: the accounts table has no colour column and the account menu in sidebar/Account.tsx has only Rename and Close or Reopen; a theme can only set colours for the whole app (style/customThemes.ts:349)"
+ }
+]

@@ -204,7 +204,7 @@ impl std::fmt::Display for Refusal {
             Self::Secret => f.write_str("a password field is neither read nor written"),
             Self::SwitchedOff => f.write_str("the app has switched this off"),
             Self::CannotPress => f.write_str("this part offers no way to press it"),
-            Self::CannotWrite => f.write_str("this part takes no text"),
+            Self::CannotWrite => f.write_str("this part takes no text and is no label of a control"),
             Self::WouldLose => f.write_str(
                 "the text holds boxes or pictures that cannot be read and would be lost; append instead",
             ),
@@ -227,3 +227,7 @@ impl std::fmt::Display for Refusal {
 }
 
 impl std::error::Error for Refusal {}
+
+pub(crate) fn is_a_switch(role: &str) -> bool {
+    matches!(role, "CheckBox" | "RadioButton" | "Switch" | "Toggle")
+}
