@@ -24,7 +24,7 @@ jobs:
           mkdir "$name"
           cp target/release/quiet-hand README.md LICENSE THIRD-PARTY.txt CHANGELOG.md "$name"
           cp "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" "$name/RUST-COPYRIGHT.html"
-          ! strings "$name/quiet-hand" | grep -F "$HOME"
+          if strings "$name/quiet-hand" | grep -F "$HOME"; then echo "a path of the runner is in it"; exit 1; fi
           codesign --force --sign - --identifier dev.quiet-hand.cli "$name/quiet-hand"
           tar -czf "$name.tar.gz" "$name"
           shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256"
