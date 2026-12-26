@@ -4,7 +4,7 @@ use quiet_hand::{App, running};
 
 /// Never, whatever is asked for. Who can press here can run any command, read
 /// secrets, or give itself more rights than the person gave it.
-const NEVER: [&str; 30] = [
+const NEVER: &[&str] = &[
     // Terminals and whatever runs a script.
     "com.apple.terminal",
     "com.apple.scripteditor2",
@@ -18,6 +18,14 @@ const NEVER: [&str; 30] = [
     "net.kovidgoyal.kitty",
     "org.alacritty",
     "co.zeit.hyper",
+    // Editors have a terminal of their own.
+    "com.microsoft.vscode",
+    "com.vscodium",
+    "com.apple.dt.xcode",
+    "com.jetbrains.",
+    "com.google.android.studio",
+    "dev.zed.",
+    "com.stablyai.orca",
     // Settings and secrets.
     "com.apple.systempreferences",
     "com.apple.keychainaccess",
@@ -171,6 +179,7 @@ mod tests {
             allowed(&["Terminal"]).among(None, vec![app("Terminal", "com.apple.Terminal")]);
         assert!(matches!(closed, Err(Closed::Never { .. })));
         assert!(never("com.1password.1password"));
+        assert!(never("com.microsoft.VSCode"));
         assert!(!never("com.apple.Notes"));
     }
 

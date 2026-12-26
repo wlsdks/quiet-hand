@@ -1,7 +1,59 @@
 # quiet-hand
 
-Lets a program look at a Mac app and press it **from behind**. The person keeps the mouse, the keyboard and the
-front window.
+Lets an AI use your Mac apps **from behind**. You keep the mouse, the keyboard and the front window.
+
+**What it does once, it can do again without the AI.** A task that worked is kept as a *way*. The next time it goes in about
+a second, costs nothing in the app, and checks every step. When the app has changed, the way stops where it no longer fits
+and says why; the AI does the rest from there, and the way is learned anew. A way counts as done only when the app shows the
+proof.
+
+macOS only. Version 0.0.x: it works, and its interface will still change. [What changed](CHANGELOG.md).
+
+## Start
+
+You need a Mac with Apple silicon and an AI app that takes MCP servers.
+
+1. Install, with [Rust](https://rustup.rs):
+
+   ```sh
+   cargo install --locked --git https://github.com/wlsdks/quiet-hand --tag v0.0.1
+   ```
+
+   Or take the program from [Releases](https://github.com/wlsdks/quiet-hand/releases). It is not notarized by Apple yet, so
+   macOS warns about a copy that a browser has downloaded.
+
+2. See what your apps are called, then connect. Name only the apps it may touch:
+
+   ```sh
+   quiet-hand apps
+   claude mcp add quiet-hand -- quiet-hand mcp --app "Notes" --app "Reminders"     # Claude Code
+   codex mcp add quiet-hand -- quiet-hand mcp --app "Notes"                        # Codex
+   ```
+
+   Other AI apps take the same command, `quiet-hand mcp --app "…"`, in their settings for MCP servers. Give the full path of
+   the program there (`which quiet-hand`).
+
+3. Switch it on in System Settings, Privacy & Security, Accessibility. macOS lists there **the app that starts it**: your
+   terminal or the AI app, and that app then has the right too. Please read [Permission](#permission) first.
+
+Then ask in plain words: "Add milk to my shopping list in Reminders."
+
+## Safety
+
+- **Closed unless you open it.** Without `--app` nothing is reached, not even read. The AI cannot add an app.
+- **Some apps stay shut even if named**: terminals, code editors, Shortcuts and Automator, System Settings, password stores and the AI
+  apps themselves. Whoever can press there could run anything or give itself more rights. The list is in
+  [`allowed.rs`](src/serve/allowed.rs); it cannot know every such app.
+- **Passwords stay unread**, and nothing is written into such a field.
+- **It stops rather than guess**: a name two parts share, a dialog that was not there before, a field that holds something
+  else than what was written.
+- **You can see what it did.** `~/Library/Application Support/quiet-hand/acts.jsonl` holds each act and how it ended; of
+  what was typed only the length. The ways lie beside it as plain JSON. Only your user can read them, nothing is sent
+  anywhere by this program. What the AI looks at does go to the maker of your AI.
+- **No code from a stranger runs.** A way holds only the acts below, but it presses what it says: go only ways you trust.
+- What it cannot do: keep an AI from being talked into something by a text in an app you have opened to it. Name few apps.
+
+## How it works from behind
 
 - **The pointer stays.** It asks the app itself, through the public accessibility calls of macOS. Where a part offers
   no action, or a thing is only drawn (`press_at`, for a map or a canvas), a click is handed to that one window; the
@@ -25,13 +77,11 @@ front window.
 - **Text of the app is data.** It is quoted and cut (a label at 160 characters, a text
   field at 2,000), so a label cannot pose as a line of its own.
 
-macOS only so far. Early: the interface will change.
-
-## Use
+## Use it in Rust
 
 ```toml
 [dependencies]
-quiet-hand = { git = "https://github.com/wlsdks/quiet-hand", rev = "<commit>" }
+quiet-hand = { git = "https://github.com/wlsdks/quiet-hand", tag = "v0.0.1" }
 ```
 
 ```rust
@@ -60,12 +110,17 @@ gone again without one:
 
 ```rust
 use std::collections::BTreeMap;
+use quiet_hand::Keep;
 
 // after hand.act(…) a few times, with the goal reached:
-println!("{:#?}", hand.steps());                                  // step 1, step 2, …
-let blanks = BTreeMap::from([("tool".into(), "Hammer".into())]);  // will be another value next time
-let shows = [Target::Named { name: "Remove Hammer".into(), role: None }];
-let way = hand.keep_way("add a tool", &[1, 3], &shows, &[], &blanks)?;   // step 2 was a detour
+println!("{:#?}", hand.steps());                                  // (1, "set …"), (2, "press …"), …
+let way = hand.keep_way(&Keep {
+    goal: "add a tool".into(),
+    steps: vec![1, 3],                                            // step 2 was a detour
+    shows: vec![Target::Named { name: "Remove Hammer".into(), role: None }],
+    blanks: BTreeMap::from([("tool".into(), "Hammer".into())]),   // will be another value next time
+    ..Keep::default()
+})?;
 std::fs::write("add-a-tool.json", serde_json::to_string(&way)?)?;
 
 let went = hand.go(&way, &BTreeMap::from([("tool".into(), "Chisel".into())]));
@@ -78,6 +133,8 @@ println!("{went}");                                               // "all 2 step
   the same buttons in the same order, work on the same selected rows.
 - **Where something is different it stops** and says at which step and why (`Stopped`). It never tries anything else. The
   steps before that are done. This is the moment to call a model again.
+- **Then it learns.** The steps that went well are the first steps of the next way: do the rest, keep it under the same name.
+  The new one is kept only with a proof, like the first; the one before moves to `ways/before`.
 - **`Reached` needs a proof**: something the app shows at the end and did not show before the first step. Without it the
   answer is `NotProven`. If the proof is there already, nothing is done (`AlreadySo`).
 - **What cannot be checked is not kept**: a point of a picture (`press_at`), one of several parts that read alike, a step
@@ -90,8 +147,10 @@ Hammer"}],"blanks":{"tool":"Hammer"}}}`, `{"go":<way>,"with":{"tool":"Chisel"}}`
 
 ## Permission
 
-macOS charges the permission to the app that started the program. Give it to a small signed helper app of your own,
-not to a terminal or an editor, or every command started there has it too. From macOS 27.3 on it can be limited to
+macOS charges the permission to the app that started the program. If that is a terminal, every command started there has it
+too; an AI app that can also run commands could then reach any app without this program and its rules. An app of its own that
+holds the permission alone is the next step. Until then, give it to an app that does nothing else, if you can, and take it
+back when you do not need it. From macOS 27.3 on it can be limited to
 chosen apps; `permission(bundle_id, false)` tells which of the two is given.
 
 ## Check
@@ -100,6 +159,7 @@ chosen apps; `permission(bundle_id, false)` tells which of the two is given.
 cargo test                                                       # no permission needed
 fixtures/build.sh                                                # three sample apps: SwiftUI, Tauri, Electron
 cargo test --release --test samples -- --ignored --nocapture     # the same tasks on each, side by side
+cargo test --release --test mcp -- --ignored --nocapture         # a way kept, stopped and learned anew, over MCP
 ```
 
 The tasks read what happened from the sample's own state, not from this crate's answer, and a watcher counts how
@@ -129,6 +189,16 @@ it was not made for, with tasks and scoring fixed beforehand by somebody who had
 **The same again without a model**: 13 of the 16 tasks in the first row were kept as ways and gone three times each from a fresh
 start: 39 of 39 reached the goal, median 2.5 s instead of 19 s, no model cost, none called reached that was not
 ([trial](trials/2026-12-27-ways.md); these tasks were known by then).
+
+**Kept, stopped and learned anew by an AI** (2026-12-27, Claude Sonnet 5.6 in Claude Code, "add 렌치 to the tools and save" on
+the Electron sample, one run each, the start of Claude Code in it):
+
+| | Time | Calls | In the app itself |
+|---|---|---|---|
+| The first time, found and kept | 11 s | 3 | |
+| Again with another tool | 7 s | 1 | about 0.7 s once the app is awake, up to 3 s right after a start |
+| The app has renamed the button: stopped, finished, kept anew | 15 s | 3 | |
+| Again in the changed app | 7 s | 1 | the same |
 
 Against Cua Driver neither row shows a lead in tasks done; the lead is in time and cost. With the front allowed all three did 29
 or 30 of 30. On a copy of Ontology Atlas 20 of 20 tasks reached their end in each of three rounds
