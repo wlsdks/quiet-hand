@@ -645,7 +645,7 @@ fn shelf() -> Vec<(&'static str, bool, &'static str, Value)> {
             "name": {"type": "string", "description": "short and plain, in the person's language: letters, digits, spaces and dashes"},
             "goal": text(),
             "from?": {"type": "integer", "description": "the step this job began with, if you did something else before"},
-            "steps": {"type": "array", "items": {"type": "integer"}, "description": "the numbers of the steps that were needed, without detours"},
+            "steps": {"type": "array", "items": {"type": "integer"}, "description": "the numbers of the steps that were needed, without detours. A step that went to another page or list is needed if the next kept step was done there"},
             "shows": {"type": "array", "items": part(), "description": "what the app shows now and did not before, and what proves the goal"},
             "gone?": {"type": "array", "items": text(), "description": "texts that are no longer there"},
             "everywhere?": {"type": "array", "items": text(), "description": "blanks whose value is meant in every step where it was typed; needed only if keep_way asks for it"},

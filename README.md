@@ -2,10 +2,19 @@
 
 Lets an AI use your Mac apps **from behind**. You keep the mouse, the keyboard and the front window.
 
-**What it does once, it can do again without the AI.** A task that worked is kept as a *way*. The next time it goes in about
-a second, costs nothing in the app, and checks every step. When the app has changed, the way stops where it no longer fits
+**What it does once, it can do again without the AI.** A task that worked is kept as a *way*. The next time it goes in a few
+seconds at no model cost, and checks every step. When the app has changed, the way stops where it no longer fits
 and says why; the AI does the rest from there, and the way is learned anew. A way counts as done only when the app shows the
 proof.
+
+| Four real apps, 16 tasks, always from behind | By an AI, the first time | Again, as a way |
+|---|---|---|
+| Reached the goal | 16 of 16 | 39 of 42; the others stopped and said why |
+| Said done and was not | 0 | 0 |
+| Time, median | 23 s | 2.0 s |
+| Model cost | $0.09 | none |
+
+[How that was measured](trials/2026-12-27-first-release.md), and [against other tools](#measured) on tasks nobody had seen.
 
 macOS only. Version 0.0.x: it works, and its interface will still change. [What changed](CHANGELOG.md).
 
@@ -186,9 +195,8 @@ it was not made for, with tasks and scoring fixed beforehand by somebody who had
 | Median time, model cost of one run, first row | 19 s, $0.10 | 32 s, $0.19 | 59 s, $0.61 |
 | Said done and was not, first row | 0 | 0 | 0 |
 
-**The same again without a model**: 13 of the 16 tasks in the first row were kept as ways and gone three times each from a fresh
-start: 39 of 39 reached the goal, median 2.5 s instead of 19 s, no model cost, none called reached that was not
-([trial](trials/2026-12-27-ways.md); these tasks were known by then).
+**The same again without a model**: see the table at the top. An earlier version did 39 of 39 on 13 ways, median 2.5 s
+([trial](trials/2026-12-27-ways.md)). These tasks were known by then.
 
 **Kept, stopped and learned anew by an AI** (2026-12-27, Claude Sonnet 5.6 in Claude Code, "add 렌치 to the tools and save" on
 the Electron sample, one run each, the start of Claude Code in it):
