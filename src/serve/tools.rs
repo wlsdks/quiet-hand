@@ -478,7 +478,9 @@ fn told(report: &Report, whole: Option<String>) -> String {
     let mut told = String::from(match report.outcome {
         Outcome::Changed => "the app shows a change",
         Outcome::NothingChanged => "sent, and nothing visible changed",
-        Outcome::Unknown => "the app stopped answering; it may have happened",
+        Outcome::Unknown => {
+            "the app did not tell whether it did it; it may have happened, so look before doing it again"
+        }
     });
     if report.still_changing {
         told += " (still changing)";

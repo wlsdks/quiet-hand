@@ -8,8 +8,12 @@ use std::{
     fs,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
-    sync::atomic::{AtomicU32, Ordering},
-    thread::sleep,
+    sync::{
+        Arc,
+        atomic::{AtomicU32, Ordering},
+        mpsc::sync_channel,
+    },
+    thread::{sleep, spawn},
     time::{Duration, Instant},
 };
 
@@ -388,6 +392,57 @@ fn electron() {
     from_behind("electron");
 }
 
+/// Whatever an app answers, what it did is never told as not done, and never done twice.
+#[test]
+#[ignore = "needs a Mac's accessibility permission and the built samples"]
+fn an_app_that_answers_badly() {
+    let mut sample = Sample::start("late");
+
+    let told = sample.press("Send").map(|report| report.outcome);
+    assert_eq!(sample.truth("sent"), 1);
+    assert_eq!(told, Ok(Outcome::Unknown), "it was sent, and then failed");
+    assert!(sample.hand.sent.load(Ordering::SeqCst));
+
+    sample.write("Message", "hello").unwrap();
+    sample.hand.act(&Act::Key { key: Key::Enter }).unwrap();
+    let sent = (sample.truth("confirmed"), sample.truth("keyed"));
+    assert_eq!(
+        sent,
+        (1.into(), 0.into()),
+        "a late answer is no reason to send again"
+    );
+
+    sample.press("Plain").unwrap();
+    assert_eq!(sample.truth("plain"), 1);
+    assert_eq!(sample.press("Under").err(), Some(Refusal::CannotPress));
+    let clicked = (sample.truth("under"), sample.truth("over"));
+    assert_eq!(
+        clicked,
+        (0.into(), 0.into()),
+        "what lies over it gets no click"
+    );
+}
+
+/// The mark is told right before the act, so a stop that comes with it is the latest there is.
+#[test]
+#[ignore = "needs a Mac's accessibility permission and the built samples"]
+fn a_stop_while_the_part_is_looked_for() {
+    let mut sample = Sample::start("late");
+    let (marks, told) = sync_channel(0);
+    let halt = Arc::clone(&sample.hand.halt);
+    sample.hand.marks = Some(marks);
+    let stops = spawn(move || {
+        told.recv().expect("a mark");
+        halt.store(true, Ordering::SeqCst);
+        while told.recv().is_ok() {}
+    });
+    assert_eq!(sample.press("Send").err(), Some(Refusal::CalledOff));
+    assert!(!sample.hand.sent.load(Ordering::SeqCst));
+    assert_eq!(sample.truth("sent"), 0);
+    sample.hand.marks = None;
+    stops.join().unwrap();
+}
+
 fn keep(goal: &str, steps: &[usize], shows: &[Target], blanks: &BTreeMap<String, String>) -> Keep {
     Keep {
         goal: goal.into(),
@@ -541,7 +596,7 @@ fn changed_texts_of_a_way() {
     let each: Vec<_> = ["swiftui", "tauri", "electron"]
         .into_iter()
         .flat_map(|n| (0..SHARES).map(move |share| (n, share)))
-        .map(|(n, share)| std::thread::spawn(move || changed_texts(n, share)))
+        .map(|(n, share)| spawn(move || changed_texts(n, share)))
         .collect();
     let failed = each.into_iter().filter_map(|t| t.join().err()).count();
     assert_eq!(failed, 0);
@@ -550,7 +605,7 @@ fn changed_texts_of_a_way() {
 #[test]
 #[ignore = "needs a Mac's accessibility permission and the built samples"]
 fn ways() {
-    let each = ["swiftui", "tauri", "electron"].map(|n| std::thread::spawn(move || kept_ways(n)));
+    let each = ["swiftui", "tauri", "electron"].map(|n| spawn(move || kept_ways(n)));
     let failed = each.into_iter().filter_map(|t| t.join().err()).count();
     assert_eq!(failed, 0);
 }

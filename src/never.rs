@@ -17,6 +17,9 @@ const NEVER: &[&str] = &[
     "org.alacritty",
     "co.zeit.hyper",
     "com.termius",
+    "com.raphaelamorim.rio",
+    "dev.commandline.waveterm",
+    "org.tabby",
     // What runs scripts at the press of a key.
     "com.raycast.",
     "com.runningwithcrayons.alfred",
@@ -43,6 +46,8 @@ const NEVER: &[&str] = &[
     "dev.zed.",
     "com.sublimetext.",
     "com.stablyai.orca",
+    "com.trae.",
+    "dev.kiro.",
     // Settings and secrets.
     "com.apple.systempreferences",
     "com.apple.keychainaccess",
@@ -58,6 +63,11 @@ const NEVER: &[&str] = &[
     "me.proton.pass",
     "org.keepassxc.",
     "in.sinew.enpass",
+    "com.callpod.",
+    "com.keepersecurity.",
+    "com.markmcguill.strongbox",
+    "com.nordsec.nordpass",
+    "com.sibersystems.",
     // The apps that ask the person whether an AI may do something.
     "com.anthropic.",
     "com.openai.",
@@ -68,6 +78,10 @@ const NEVER: &[&str] = &[
     "com.apple.siri",
     "com.electron.ollama",
     "com.nousresearch.",
+    "ai.elementlabs.",
+    "ai.perplexity.",
+    "app.msty.",
+    "jan.ai.",
 ];
 
 /// Whether this app stays shut, whatever the person or a model asks for. A program that

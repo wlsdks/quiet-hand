@@ -191,7 +191,8 @@ pub enum Outcome {
     Changed,
     /// The act was sent and nothing visible followed.
     NothingChanged,
-    /// The app stopped answering after the act was sent. It may have happened.
+    /// After the act was sent the app stopped answering, or answered with an error and shows
+    /// nothing new. It may have happened: look before doing it again.
     Unknown,
 }
 

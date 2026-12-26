@@ -2,6 +2,20 @@
 
 Versions are 0.0.x for now: any of them may change the interface.
 
+## 0.0.2 (2026-12-27)
+
+Repairs what a security review of the first release found. Whoever uses 0.0.1 should take this one.
+
+- An app that did what it was asked and then answered with an error was told as "nothing was done", and a model could do it
+  a second time. Now it is told as "it may have happened, so look before doing it again".
+- Return in a field was sent a second time as a key when the app answered late. In a chat that could send twice.
+- A stop, and a person who comes to the app, are asked for once more right before each thing that goes to the app, also after
+  the part was looked for.
+- A part that is drawn for a pointer alone is only clicked where the app itself says that it lies there. What has come to lie
+  over it gets no click.
+- `Hand::sent` tells a program that builds on this whether anything of an act has gone out, so that it can tell so after a stop.
+- More apps stay shut: Keeper, NordPass, Strongbox, RoboForm; Tabby, Wave, Rio; Kiro, Trae; Perplexity, LM Studio, Msty, Jan.
+
 ## 0.0.1 (2026-12-27)
 
 The first release.

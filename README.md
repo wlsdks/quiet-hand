@@ -41,7 +41,7 @@ You need a Mac with Apple silicon and an AI app that takes MCP servers, such as 
 (Apple has not notarized it yet, so macOS warns about a copy from a browser):
 
 ```sh
-cargo install --locked --git https://github.com/wlsdks/quiet-hand --tag v0.0.1
+cargo install --locked --git https://github.com/wlsdks/quiet-hand --tag v0.0.2
 ```
 
 **2. Connect it, and name the apps it may use.** `quiet-hand apps` tells what yours are called.

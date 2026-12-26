@@ -9,9 +9,7 @@ use std::{
 use super::{
     awake::Awake,
     ax::{self, Element},
-    hand::{
-        ANSWER_WITHIN, BETWEEN_LOOKS, Hand, MENU_OPENS_WITHIN, PRESS_ANSWER_WITHIN, QUIET_FOR, sent,
-    },
+    hand::{ANSWER_WITHIN, BETWEEN_LOOKS, Hand, MENU_OPENS_WITHIN, PRESS_ANSWER_WITHIN, QUIET_FOR},
     keys,
 };
 use crate::{Key, Look, Part, Refusal};
@@ -54,14 +52,16 @@ impl Hand {
         let known: HashSet<u32> = before.parts.iter().map(|p| p.id).collect();
         let (look, items) = self.open_menu(part, element, &known)?;
         let picked = items.iter().find(|p| p.name == option);
-        let Some(item) = picked.filter(|p| p.enabled) else {
-            for menu in look
-                .parts
-                .iter()
-                .filter(|p| p.role == "Menu" && !known.contains(&p.id))
-            {
-                let _ = ax::perform(&self.parts[&menu.id], "AXCancel", PRESS_ANSWER_WITHIN);
+        let is_new = |p: &&Part| p.role == "Menu" && !known.contains(&p.id);
+        let menus = look.parts.iter().filter(is_new);
+        let menus: Vec<Element> = menus.map(|p| self.parts[&p.id].clone()).collect();
+        let close = || {
+            for menu in &menus {
+                let _ = ax::perform(menu, "AXCancel", PRESS_ANSWER_WITHIN);
             }
+        };
+        let Some(item) = picked.filter(|p| p.enabled) else {
+            close();
             self.wait_until_gone(items[0].id);
             return Err(match picked {
                 Some(_) => Refusal::SwitchedOff,
@@ -69,7 +69,8 @@ impl Hand {
             });
         };
         let element_of_item = self.parts[&item.id].clone();
-        self.press_here(item, &element_of_item)?;
+        self.press_here(item, &element_of_item)
+            .inspect_err(|_| close())?;
         // A menu of commands, unlike a choice, shows no value of its own.
         if part.value.is_none() {
             return Ok(());
@@ -190,7 +191,7 @@ impl Hand {
             }
         }
         let owner = menu_owner.ok_or(Refusal::NoMenu)?;
-        sent(ax::perform(&owner, "AXShowMenu", PRESS_ANSWER_WITHIN))?;
+        self.send(&owner, "AXShowMenu")?;
         let started = Instant::now();
         let mut drawn = Vec::new();
         while started.elapsed() < MENU_OPENS_WITHIN {
@@ -414,7 +415,7 @@ impl Hand {
                     Refusal::OffBehind
                 });
             }
-            sent(ax::perform(&here, "AXPress", PRESS_ANSWER_WITHIN))
+            hand.send(&here, "AXPress")
         })
     }
 }

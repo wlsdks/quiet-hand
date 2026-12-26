@@ -1,4 +1,5 @@
 use std::{
+    cell::Cell,
     collections::{HashMap, HashSet, VecDeque},
     sync::{
         Arc,
@@ -27,6 +28,8 @@ use crate::{
 };
 
 const MOST_PARTS: usize = 5_000;
+/// How far out something is looked for in what holds it.
+const DEEPEST: usize = 64;
 const LONGEST_LOOK: Duration = Duration::from_secs(5);
 pub(super) const ANSWER_WITHIN: f32 = 1.0;
 pub(super) const PRESS_ANSWER_WITHIN: f32 = 0.25;
@@ -123,6 +126,8 @@ pub struct Hand {
     mute: HashMap<u32, Option<String>>,
     /// Whose front it was when the act began.
     pub(super) persons_app: Option<Element>,
+    /// The app answered the act with an error that leaves open whether it did it.
+    unsure: Cell<bool>,
     /// When the last act was over; `None` while one is under way.
     acted: Option<Instant>,
     pub(super) came_forward: bool,
@@ -148,6 +153,10 @@ pub struct Hand {
     pub marks: Option<SyncSender<Doing>>,
     /// Set it from another thread, and neither an act nor the next step of a way starts.
     pub halt: Arc<AtomicBool>,
+    /// Whether anything of the act has gone to the app, or is just going. False from the start
+    /// of each act. Whoever sets `halt` and then finds this false, both with `SeqCst`, knows
+    /// that nothing of the act goes out any more.
+    pub sent: Arc<AtomicBool>,
     /// Refuse to act while the person has the app in front.
     pub leave_front_app_alone: bool,
     /// Some apps switch their commands off unless they are in front. With this
@@ -209,6 +218,7 @@ impl Hand {
             persons_app: None,
             acted: None,
             came_forward: false,
+            unsure: Cell::new(false),
             borrowing: false,
             awake: false,
             staying: None,
@@ -220,6 +230,7 @@ impl Hand {
             wary: false,
             marks: None,
             halt: Arc::default(),
+            sent: Arc::default(),
             leave_front_app_alone: true,
             may_borrow_the_front: false,
             may_move_the_window: true,
@@ -457,6 +468,7 @@ impl Hand {
     fn act_now(&mut self, act: &Act) -> Result<Report, Refusal> {
         let started = Instant::now();
         self.persons_app = ax::in_front_beside(self.pid);
+        self.sent.store(false, Ordering::SeqCst);
         self.may_go_on()?;
         // Some apps bring themselves forward when they open a dialog. Nobody
         // can keep them from it, but the person gets the front back at once.
@@ -483,6 +495,7 @@ impl Hand {
         );
         // Looking can take seconds.
         self.may_go_on()?;
+        self.unsure.set(false);
         let mut aim = None;
         let mut blind = false;
         let mut meant = None;
@@ -519,12 +532,14 @@ impl Hand {
                 let (part, element) = self.find(&before, part, words::takes_text)?;
                 self.mark(Some(&element));
                 meant = Some(part.id);
+                self.last_word()?;
                 words::mark(&part, &element, text)?;
             }
             Act::Append { part, text } => {
                 let (part, element) = self.find(&before, part, words::takes_text)?;
                 self.mark(Some(&element));
                 meant = Some(part.id);
+                self.last_word()?;
                 words::append(&part, &element, text)?;
                 aim = Some(Aim {
                     behind: true,
@@ -564,6 +579,9 @@ impl Hand {
             }
         }
         let (mut report, after) = self.settle(&before);
+        if self.unsure.get() && report.outcome == Outcome::NothingChanged {
+            report.outcome = Outcome::Unknown;
+        }
         report.focus = after.as_ref().and_then(|after| {
             let focus = |look: &Look| look.parts.iter().rfind(|p| p.focused).cloned();
             focus(after).filter(|now| focus(&before).is_none_or(|was| was.id != now.id))
@@ -587,10 +605,36 @@ impl Hand {
         Ok(report)
     }
 
+    /// Asked right before anything goes to the app. Finding the part takes time too.
+    pub(super) fn last_word(&self) -> Result<(), Refusal> {
+        // Told first and asked then, so that no stop falls between the two.
+        let before = self.sent.swap(true, Ordering::SeqCst);
+        let go = match self.borrowing && !self.halt.load(Ordering::SeqCst) {
+            true => Ok(()),
+            false => self.may_go_on(),
+        };
+        go.inspect_err(|_| self.sent.store(before, Ordering::SeqCst))
+    }
+
+    pub(super) fn send(&self, element: &Element, action: &str) -> Result<(), Refusal> {
+        self.last_word()?;
+        self.sent(ax::perform(element, action, PRESS_ANSWER_WITHIN))
+    }
+
+    /// After an error that does not say that nothing was done, only the next look tells.
+    fn sent(&self, result: Result<(), AXError>) -> Result<(), Refusal> {
+        let Err(error) = result else { return Ok(()) };
+        if let Some(refusal) = ax::never_sent(error) {
+            return Err(refusal);
+        }
+        self.unsure.set(true);
+        Ok(())
+    }
+
     /// Whether an act may start: nobody has called the hand off, and the person does not
     /// use the app.
     fn may_go_on(&self) -> Result<(), Refusal> {
-        if self.halt.load(Ordering::Relaxed) {
+        if self.halt.load(Ordering::SeqCst) {
             return Err(Refusal::CalledOff);
         }
         // Left in front by nobody's hand, an app may be worked there.
@@ -799,6 +843,7 @@ impl Hand {
         // A page takes a text in its own time; other apps answer at once.
         let page = self.needs_sight || self.shows_a_page;
         let within = if page { QUIET_FOR } else { ANSWERS_AT_ONCE };
+        self.last_word()?;
         let written = words::write(part, element, text, within);
         if !not_taken(&written) {
             return written;
@@ -806,6 +851,9 @@ impl Hand {
         self.awake(|hand| {
             let written = words::write(part, element, text, within);
             if !not_taken(&written) {
+                return written;
+            }
+            if hand.last_word().is_err() {
                 return written;
             }
             words::write_by_keys(hand.pid, element, text)
@@ -826,7 +874,7 @@ impl Hand {
                 }
                 for action in ["AXPress", "AXPick", "AXConfirm"] {
                     if actions.iter().any(|a| a == action) {
-                        sent(ax::perform(&here, action, PRESS_ANSWER_WITHIN))?;
+                        self.send(&here, action)?;
                         // The system lights the entry up, closes the menu and
                         // only then runs the command.
                         // An entry that a page draws may as well stay.
@@ -838,7 +886,8 @@ impl Hand {
                 }
                 // A row of a native list is not pressed but selected.
                 if is_a_row(&ax::role(&here)) && ax::settable(&here, "AXSelected") {
-                    return ax::select(&here).map_err(ax::refusal);
+                    self.last_word()?;
+                    return self.sent(ax::select(&here));
                 }
             }
             match ax::around(&here) {
@@ -848,11 +897,17 @@ impl Hand {
         }
         // Nothing around it takes a press, so the text's own word counts.
         if part.role == "StaticText" && ax::actions(element).iter().any(|a| a == "AXPress") {
-            return sent(ax::perform(element, "AXPress", PRESS_ANSWER_WITHIN));
+            return self.send(element, "AXPress");
         }
         // Drawn by the app for a pointer alone.
         let (x, y, w, h) = ax::frame(element).ok_or(Refusal::CannotPress)?;
-        self.click((x + w / 2.0, y + h / 2.0), 1)
+        let middle = (x + w / 2.0, y + h / 2.0);
+        // Something else of the app may lie over it by now and would take the click.
+        let there = ax::lies_at(&self.app, middle).ok_or(Refusal::CannotPress)?;
+        if !lies_in(&there, element) && !lies_in(element, &there) {
+            return Err(Refusal::CannotPress);
+        }
+        self.click(middle, 1)
     }
 
     /// Clicks a point of the screen in the app's own window that lies there,
@@ -864,6 +919,7 @@ impl Hand {
             .find(|w| w.frame.holds(at));
         let window = window.ok_or(Refusal::CannotPress)?;
         let at = (at.0 - window.frame.x, at.1 - window.frame.y);
+        self.last_word()?;
         self.awake(|hand| awake::click(hand.pid, window.number as isize, at, times));
         Ok(())
     }
@@ -884,7 +940,7 @@ impl Hand {
         let Some(action) = actions.iter().find(|a| ax::spoken(a) == Some(name)) else {
             return Err(Refusal::only(ax::offered(&actions)));
         };
-        sent(ax::perform(element, action, PRESS_ANSWER_WITHIN))
+        self.send(element, action)
     }
 
     /// Enter in a native field has a call of its own; anything else is a key
@@ -895,10 +951,14 @@ impl Hand {
                 .ok()
                 .and_then(|f| ax::element(&f))
             && ax::actions(&field).iter().any(|a| a == "AXConfirm")
-            && ax::perform(&field, "AXConfirm", PRESS_ANSWER_WITHIN).is_ok()
         {
-            return Ok(());
+            // Only a field that does not know it gets the key: another one may have sent already.
+            match self.send(&field, "AXConfirm") {
+                Err(Refusal::CannotPress) => {}
+                told => return told,
+            }
         }
+        self.last_word()?;
         keys::press(self.pid, key)
     }
 
@@ -999,12 +1059,17 @@ fn report(outcome: Outcome, change: crate::Change, still_changing: bool) -> Repo
     }
 }
 
-pub(super) fn sent(result: Result<(), AXError>) -> Result<(), Refusal> {
-    match result {
-        // The app is busy with what the press opened. The next look tells.
-        Ok(()) | Err(AXError::CannotComplete) => Ok(()),
-        Err(error) => Err(ax::refusal(error)),
+/// Whether `inner` is `outer` or somewhere in it.
+fn lies_in(inner: &Element, outer: &Element) -> bool {
+    let mut here = Some(inner.clone());
+    for _ in 0..DEEPEST {
+        match here {
+            Some(one) if one == *outer => return true,
+            Some(one) => here = ax::around(&one).map(|(outer, _)| outer),
+            None => return false,
+        }
     }
+    false
 }
 
 /// Looks once for nobody, so that the app has its page ready when it is needed.
