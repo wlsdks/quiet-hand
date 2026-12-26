@@ -49,17 +49,42 @@ pub struct Look {
 
 /// Which part an act means.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(untagged)]
+#[serde(untagged, from = "Said")]
 pub enum Target {
     /// The number a look gave.
     Id(u32),
     /// The one part with this name, or the one text that reads so. Of several,
     /// the only one that can do what is asked; otherwise it is refused.
+    Named { name: String, role: Option<String> },
+}
+
+/// The ways a request may say it: `12`, `"12"`, `"Save"` or `{"name":"Save"}`.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Said {
+    Id(u32),
+    Text(String),
     Named {
         name: String,
         #[serde(default)]
         role: Option<String>,
     },
+}
+
+impl From<Said> for Target {
+    fn from(said: Said) -> Self {
+        match said {
+            Said::Id(id) => Self::Id(id),
+            Said::Text(text) => match text.parse() {
+                Ok(id) => Self::Id(id),
+                Err(_) => Self::Named {
+                    name: text,
+                    role: None,
+                },
+            },
+            Said::Named { name, role } => Self::Named { name, role },
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

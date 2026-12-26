@@ -1,3 +1,4 @@
+mod apps;
 mod awake;
 mod ax;
 mod hand;
@@ -10,6 +11,7 @@ mod words;
 
 use serde::Serialize;
 
+pub use apps::{App, open, running};
 pub use hand::Hand;
 pub use picture::picture;
 pub use ways::{Ended, Went};

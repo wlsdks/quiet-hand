@@ -1,0 +1,220 @@
+//! The whole road as an AI app goes it: the program itself, asked over MCP. A task is
+//! done once and kept, the app changes, the way stops, the rest is done by hand, and
+//! the way kept anew goes through. The app's own state tells what happened.
+//! `fixtures/build.sh && cargo test --release --test mcp -- --ignored --nocapture`
+#![cfg(target_os = "macos")]
+
+use std::{
+    fs,
+    io::{BufRead, BufReader, Write},
+    path::PathBuf,
+    process::{Child, ChildStdin, ChildStdout, Command, Stdio},
+    thread::sleep,
+    time::{Duration, Instant},
+};
+
+use serde_json::{Value, json};
+
+struct Room(PathBuf);
+
+impl Drop for Room {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+struct App(Child);
+
+impl Drop for App {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+impl Room {
+    fn new(name: &str) -> Self {
+        let room = std::env::temp_dir().join(format!("quiet-hand-{name}-{}", std::process::id()));
+        fs::create_dir_all(&room).unwrap();
+        Self(room)
+    }
+
+    fn app(&self, changes: &[(&str, &str)]) -> App {
+        let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("fixtures");
+        let mut page = fs::read_to_string(fixtures.join("web/index.html")).unwrap();
+        for (from, to) in changes {
+            assert!(page.contains(from), "{from}");
+            page = page.replacen(from, to, 1);
+        }
+        fs::write(self.0.join("page.html"), page).unwrap();
+        let _ = fs::remove_file(self.0.join("state.json"));
+        let electron = "electron/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron";
+        let app = Command::new(fixtures.join(electron))
+            .arg(fixtures.join("electron"))
+            .arg(format!(
+                "--user-data-dir={}",
+                self.0.join("profile").display()
+            ))
+            .env("STATE", self.0.join("state.json"))
+            .env("PAGE", self.0.join("page.html"))
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("run fixtures/build.sh first");
+        App(app)
+    }
+
+    fn saved(&self) -> Vec<String> {
+        sleep(Duration::from_millis(60));
+        let state = fs::read_to_string(self.0.join("state.json")).unwrap();
+        let state: Value = serde_json::from_str(&state).unwrap();
+        let saved = state["saved"].as_array().cloned().unwrap_or_default();
+        saved.iter().map(|t| t.as_str().unwrap().into()).collect()
+    }
+}
+
+struct Server {
+    child: Child,
+    to: ChildStdin,
+    from: BufReader<ChildStdout>,
+    id: u64,
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+impl Server {
+    fn start(room: &Room, apps: &[&str]) -> Self {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_quiet-hand"));
+        command.arg("mcp").env("QUIET_HAND_HOME", &room.0);
+        for app in apps {
+            command.args(["--app", app]);
+        }
+        let mut child = command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let to = child.stdin.take().unwrap();
+        let from = BufReader::new(child.stdout.take().unwrap());
+        Self {
+            child,
+            to,
+            from,
+            id: 0,
+        }
+    }
+
+    fn ask(&mut self, method: &str, params: &Value) -> Value {
+        self.id += 1;
+        let request = json!({"jsonrpc": "2.0", "id": self.id, "method": method, "params": params});
+        writeln!(self.to, "{request}").unwrap();
+        let mut line = String::new();
+        self.from.read_line(&mut line).unwrap();
+        let answer: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(answer["id"], self.id);
+        answer
+    }
+
+    /// The text, or as an error what the tool refused.
+    fn call(&mut self, name: &str, arguments: Value) -> Result<String, String> {
+        let answer = self.ask("tools/call", &json!({"name": name, "arguments": arguments}));
+        let result = &answer["result"];
+        let text = result["content"][0]["text"].as_str().unwrap_or_default();
+        match result["isError"].as_bool() {
+            Some(false) => Ok(text.into()),
+            _ => Err(text.into()),
+        }
+    }
+
+    fn wait_for(&mut self, text: &str) {
+        let until = Instant::now() + Duration::from_secs(15);
+        loop {
+            let look = self.call("look", json!({}));
+            if look.as_ref().is_ok_and(|l| l.contains(text)) {
+                return;
+            }
+            assert!(Instant::now() < until, "{look:?}");
+            sleep(Duration::from_millis(100));
+        }
+    }
+}
+
+#[test]
+#[ignore = "needs a Mac's accessibility permission and the built samples"]
+fn a_way_that_stops_is_learned_anew() {
+    let room = Room::new("anew");
+    let mut hand = Server::start(&room, &["com.github.Electron"]);
+    let hello = hand.ask("initialize", &json!({"protocolVersion": "2025-11-25"}));
+    assert_eq!(hello["result"]["serverInfo"]["name"], "quiet-hand");
+
+    let app = room.app(&[]);
+    hand.wait_for("Remove all");
+    hand.call("set", json!({"part": "Name", "to": "Hammer"}))
+        .unwrap();
+    hand.call("press", json!({"part": "Add"})).unwrap();
+    hand.call("press", json!({"part": "Save"})).unwrap();
+    let keep = |tool: &str| {
+        json!({"name": "공구 더하기", "goal": "add a tool and save", "steps": [1, 2, 3],
+            "shows": [format!("Remove {tool}"), "Saved 4"], "blanks": {"tool": tool}})
+    };
+    println!("{}", hand.call("steps", json!({})).unwrap());
+    println!("{}", hand.call("keep_way", keep("Hammer")).unwrap());
+    drop(app);
+
+    // The next version of the app calls the button something else.
+    let app = room.app(&[(">Add</button>", ">Append</button>")]);
+    hand.wait_for("Remove all");
+    let go = |tool: &str| json!({"name": "공구 더하기", "with": {"tool": tool}});
+    let stopped = hand.call("go_way", go("Chisel")).unwrap_err();
+    println!("{stopped}");
+    assert!(stopped.contains("stopped after 1 of 3 steps"));
+    assert!(room.saved().is_empty());
+
+    hand.call("press", json!({"part": "Append"})).unwrap();
+    hand.call("press", json!({"part": "Save"})).unwrap();
+    println!("{}", hand.call("steps", json!({})).unwrap());
+    let kept = hand.call("keep_way", keep("Chisel")).unwrap();
+    assert!(kept.contains("put aside"), "{kept}");
+    drop(app);
+
+    let _app = room.app(&[(">Add</button>", ">Append</button>")]);
+    hand.wait_for("Remove all");
+    let started = Instant::now();
+    println!("{}", hand.call("go_way", go("Plane")).unwrap());
+    println!("the way learned anew: {} ms", started.elapsed().as_millis());
+    assert!(room.saved().contains(&"Plane".into()));
+
+    let picture = hand.ask("tools/call", &json!({"name": "picture", "arguments": {}}));
+    println!("picture: {}", picture["result"]["content"][0]["type"]);
+    let left: Vec<_> = fs::read_dir(&room.0)
+        .unwrap()
+        .filter_map(|f| f.ok()?.file_name().into_string().ok())
+        .filter(|f| f.starts_with("moment"))
+        .collect();
+    assert!(left.is_empty(), "{left:?}");
+    let log = fs::read_to_string(room.0.join("acts.jsonl")).unwrap();
+    assert!(!log.contains("Hammer"), "{log}");
+}
+
+/// No permission is needed for this: nothing is reached.
+#[test]
+fn an_app_that_was_not_allowed_stays_shut() {
+    let room = Room::new("shut");
+    let mut none = Server::start(&room, &[]);
+    let refused = none.call("look", json!({"app": "Finder"})).unwrap_err();
+    assert!(refused.contains("no app may be touched yet"), "{refused}");
+
+    let mut one = Server::start(&room, &["org.example.nothing"]);
+    for (tool, said) in [
+        ("look", json!({"app": "Finder"})),
+        ("press", json!({"app": "Finder", "part": 1})),
+        ("open_app", json!({"app": "Terminal"})),
+    ] {
+        let refused = one.call(tool, said).unwrap_err();
+        assert!(refused.contains("has allowed only"), "{refused}");
+    }
+}

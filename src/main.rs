@@ -1,117 +1,82 @@
-//! A line-by-line door to the hand, for trials and for other languages.
-//! `quiet-hand <pid>` reads one JSON request per line: `{"look":true}` or an
-//! act such as `{"act":"press","part":12}`.
+//! `quiet-hand mcp --app <name>` for an AI app, `quiet-hand <pid>` for scripts.
+
+#[cfg(target_os = "macos")]
+mod serve;
+
+#[cfg(target_os = "macos")]
+const USAGE: &str = "\
+quiet-hand mcp --app <name> [--app <name> …]   serve an AI app over MCP, for these apps only
+quiet-hand apps                                the apps that are open, by the names --app takes
+quiet-hand <pid>                               serve a script, one JSON request per line
+quiet-hand --version
+
+--may-borrow-the-front   an app may be in front for a moment, for a command that is off otherwise";
 
 #[cfg(target_os = "macos")]
 fn main() -> std::process::ExitCode {
-    use std::io::{BufRead, Write};
+    use serve::{allowed::Allowed, lines, mcp, store::Store, tools};
 
-    use quiet_hand::{Act, Hand, Target, Way, as_text, report_as_text};
-    use serde_json::{Value, json};
-
-    #[derive(serde::Deserialize)]
-    struct Keep {
-        goal: String,
-        #[serde(default)]
-        steps: Vec<usize>,
-        shows: Vec<Target>,
-        #[serde(default)]
-        gone: Vec<String>,
-        #[serde(default)]
-        blanks: std::collections::BTreeMap<String, String>,
+    let mut borrow = false;
+    let mut apps = Vec::new();
+    let mut rest = Vec::new();
+    let mut words = std::env::args().skip(1);
+    while let Some(word) = words.next() {
+        match word.as_str() {
+            "--may-borrow-the-front" => borrow = true,
+            "--app" => match words.next() {
+                Some(app) => apps.push(app),
+                None => return wrong("--app needs a name"),
+            },
+            _ => rest.push(word),
+        }
     }
-
-    let Some(pid) = std::env::args()
-        .skip(1)
-        .find(|a| !a.starts_with("--"))
-        .and_then(|p| p.parse().ok())
-    else {
-        eprintln!("usage: quiet-hand <pid>");
-        return 2.into();
-    };
-    let mut hand = match Hand::on(pid) {
-        Ok(hand) => hand,
-        Err(refusal) => {
-            eprintln!("{refusal}");
-            return 1.into();
+    match &rest.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+        ["mcp"] => {
+            let store = match Store::open() {
+                Ok(store) => store,
+                Err(error) => return failed(&format!("the folder for the ways: {error}")),
+            };
+            let halt = std::sync::Arc::default();
+            let mut tools = tools::MacApps::new(
+                Allowed::new(apps),
+                store,
+                std::sync::Arc::clone(&halt),
+                borrow,
+            );
+            let input = std::io::BufReader::new(std::io::stdin());
+            mcp::serve(&mut tools, &halt, input, std::io::stdout());
         }
-    };
-    hand.may_borrow_the_front = std::env::args().any(|a| a == "--may-borrow-the-front");
-    let mut out = std::io::stdout().lock();
-    for line in std::io::stdin().lock().lines().map_while(Result::ok) {
-        let answer: Value = match serde_json::from_str::<Value>(&line) {
-            Ok(v) if v.get("look").is_some() => match hand.look() {
-                Ok(look) => json!({"text": as_text(&look), "parts": look.parts.len(),
-                    "cut_short": look.cut_short, "took_ms": look.took_ms}),
-                Err(refusal) => said(&refusal),
+        ["apps"] => println!("{}", tools::open_apps()),
+        ["--version" | "-V"] => println!("quiet-hand {}", env!("CARGO_PKG_VERSION")),
+        ["--help" | "-h"] => println!("{USAGE}"),
+        [pid] => match pid.parse() {
+            Ok(pid) => match quiet_hand::Hand::on(pid) {
+                Ok(mut hand) => {
+                    hand.may_borrow_the_front = borrow;
+                    lines::serve(pid, hand);
+                }
+                Err(refusal) => return failed(&refusal.to_string()),
             },
-            Ok(v) if v.get("picture").is_some() => {
-                let file = v["picture"].as_str().unwrap_or_default();
-                match quiet_hand::picture(pid, std::path::Path::new(file)) {
-                    Ok((width, height)) => {
-                        json!({"picture": file, "width": width, "height": height})
-                    }
-                    Err(refusal) => said(&refusal),
-                }
-            }
-            Ok(v) if v.get("steps").is_some() => json!({"steps": hand.steps()}),
-            Ok(v) if v.get("forget_steps").is_some() => {
-                hand.forget_steps();
-                json!({"steps": []})
-            }
-            Ok(mut v) if v.get("keep_way").is_some() => {
-                match serde_json::from_value::<Keep>(v["keep_way"].take()) {
-                    Ok(k) => match hand.keep_way(&k.goal, &k.steps, &k.shows, &k.gone, &k.blanks) {
-                        Ok(way) => json!({"way": way}),
-                        Err(stop) => json!({"stop": stop, "told": stop.to_string()}),
-                    },
-                    Err(error) => json!({"error": error.to_string()}),
-                }
-            }
-            Ok(mut v) if v.get("go").is_some() => {
-                let with = serde_json::from_value(v["with"].take()).unwrap_or_default();
-                match serde_json::from_value::<Way>(v["go"].take()) {
-                    Ok(way) => {
-                        let went = hand.go(&way, &with);
-                        let mut answer = json!(went);
-                        answer["told"] = went.to_string().into();
-                        answer
-                    }
-                    Err(error) => json!({"error": error.to_string()}),
-                }
-            }
-            Ok(v) => match serde_json::from_value::<Act>(v) {
-                Ok(act) => match hand.act(&act) {
-                    Ok(report) => {
-                        let mut answer = json!(report);
-                        answer["told"] = report_as_text(&report).into();
-                        answer
-                    }
-                    Err(refusal) => said(&refusal),
-                },
-                Err(error) => json!({"error": error.to_string()}),
-            },
-            Err(error) => json!({"error": error.to_string()}),
-        };
-        if writeln!(out, "{answer}")
-            .and_then(|()| out.flush())
-            .is_err()
-        {
-            break;
-        }
+            Err(_) => return wrong(&format!("unknown: {pid}")),
+        },
+        _ => return wrong("say what to do"),
     }
     0.into()
 }
 
-/// The refusal as data and in words.
 #[cfg(target_os = "macos")]
-fn said(refusal: &quiet_hand::Refusal) -> serde_json::Value {
-    let mut answer = serde_json::json!(refusal);
-    answer["told"] = refusal.to_string().into();
-    answer
+fn wrong(what: &str) -> std::process::ExitCode {
+    eprintln!("{what}\n\n{USAGE}");
+    2.into()
+}
+
+#[cfg(target_os = "macos")]
+fn failed(what: &str) -> std::process::ExitCode {
+    eprintln!("{what}");
+    1.into()
 }
 
 #[cfg(not(target_os = "macos"))]
 fn main() {
-    eprintln!("quiet-hand works on macOS only so far");
+    eprintln!("quiet-hand works on macOS only");
 }

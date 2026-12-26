@@ -1,5 +1,6 @@
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, VecDeque},
+    sync::{Arc, atomic::AtomicBool},
     thread::sleep,
     time::{Duration, Instant},
 };
@@ -120,9 +121,10 @@ pub struct Hand {
     menu_was_open: bool,
     shows_a_page: bool,
     /// What was done so far, for a way to keep.
-    pub(super) done: Vec<Done>,
-    /// Not while a kept way is gone.
-    pub(super) noting: bool,
+    pub(super) done: VecDeque<Done>,
+    pub(super) forgotten: usize,
+    /// Set it from another thread, and a way stops before its next step.
+    pub halt: Arc<AtomicBool>,
     /// Refuse to act while the person has the app in front.
     pub leave_front_app_alone: bool,
     /// Some apps switch their commands off unless they are in front. With this
@@ -186,8 +188,9 @@ impl Hand {
             staying: None,
             menu_was_open: false,
             shows_a_page: false,
-            done: Vec::new(),
-            noting: true,
+            done: VecDeque::new(),
+            forgotten: 0,
+            halt: Arc::default(),
             leave_front_app_alone: true,
             may_borrow_the_front: false,
             may_move_the_window: true,

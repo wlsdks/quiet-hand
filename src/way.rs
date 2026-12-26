@@ -95,6 +95,26 @@ pub struct Proof {
     pub gone: bool,
 }
 
+/// What to keep of what was done.
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct Keep {
+    pub goal: String,
+    /// The step the job began with. What was done before it was something else.
+    #[serde(default)]
+    pub from: Option<usize>,
+    /// The steps that were needed, in their order. None named means all.
+    #[serde(default)]
+    pub steps: Vec<usize>,
+    /// Parts that prove the goal, as the app shows them now.
+    pub shows: Vec<Target>,
+    /// Texts that are no longer there.
+    #[serde(default)]
+    pub gone: Vec<String>,
+    /// The values that will be others next time, by a name for each.
+    #[serde(default)]
+    pub blanks: BTreeMap<String, String>,
+}
+
 /// Why a way cannot be kept, or was not gone to its end.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "why", rename_all = "snake_case")]
@@ -144,13 +164,13 @@ pub enum Stop {
         step: usize,
         now: Vec<Vec<String>>,
     },
+    /// Somebody called it off.
+    Halted {
+        step: usize,
+    },
     /// The app's own focus is elsewhere, so a key would go there.
     AnotherFocus {
         step: usize,
-    },
-    /// More was done than is remembered.
-    TooLong {
-        most: usize,
     },
     NothingChanged {
         step: usize,
@@ -420,25 +440,31 @@ impl Done {
     }
 }
 
-/// Makes a way of the steps to keep, all if none are named.
+/// Makes a way of the steps to keep, all if none are named. The first one still known
+/// comes after `earlier` others that do not count.
 pub(crate) fn keep(
     app: String,
-    goal: &str,
-    done: &[Done],
-    steps: &[usize],
+    keep: &Keep,
+    done: &[&Done],
+    earlier: usize,
     proof: Vec<Proof>,
-    blanks: &BTreeMap<String, String>,
 ) -> Result<Way, Stop> {
     // That something is gone is also true on any other page.
     if proof.iter().all(|p| p.gone) {
         return Err(Stop::NoProof);
     }
-    let all: Vec<usize> = (1..=done.len()).collect();
+    let all: Vec<usize> = (1..=done.len()).map(|n| n + earlier).collect();
     let mut kept = Vec::new();
-    let mut from = 0;
-    for &step in if steps.is_empty() { &all } else { steps } {
-        let one = step.checked_sub(1).and_then(|at| done.get(at));
-        let one = one.ok_or(Stop::NoSuchStep { step })?;
+    let mut next = 0;
+    for &step in if keep.steps.is_empty() {
+        &all
+    } else {
+        &keep.steps
+    } {
+        let at = step.checked_sub(earlier + 1);
+        let (at, one) = at
+            .and_then(|at| Some((at, done.get(at)?)))
+            .ok_or(Stop::NoSuchStep { step })?;
         if matches!(one.step.act, Act::PressAt { .. }) {
             return Err(Stop::OnlyAPoint { step });
         }
@@ -452,13 +478,13 @@ pub(crate) fn keep(
             return Err(Stop::ProofNotNew);
         }
         // What the app showed when this step would come next.
-        let then = done.get(from).filter(|_| from + 1 < step);
+        let then = done.get(next).filter(|_| next < at);
         if let (Some(then), Some(mark)) = (then, &one.step.part)
             && marked(&then.before, mark).is_empty()
         {
             return Err(Stop::LeftOut { step });
         }
-        from = step;
+        next = at + 1;
         kept.push(one.step.clone());
     }
     if kept.is_empty() {
@@ -467,12 +493,12 @@ pub(crate) fn keep(
     let way = Way {
         version: 1,
         app,
-        goal: goal.into(),
+        goal: keep.goal.clone(),
         blanks: Vec::new(),
         steps: kept,
         proof,
     };
-    way.with_blanks(blanks)
+    way.with_blanks(&keep.blanks)
 }
 
 impl Way {
@@ -674,13 +700,10 @@ impl std::fmt::Display for Stop {
             Self::AnotherSelection { step, now } => {
                 write!(f, "step {step}: something else is selected: {now:?}")
             }
+            Self::Halted { step } => write!(f, "called off before step {step}"),
             Self::AnotherFocus { step } => {
                 write!(f, "step {step}: the key would go to another part than before")
             }
-            Self::TooLong { most } => write!(
-                f,
-                "more than {most} acts were done; forget the steps and go the way once more"
-            ),
             Self::NothingChanged { step } => write!(f, "step {step}: nothing changed this time"),
             Self::NotAsAsked { step } => write!(f, "step {step}: it is not as asked"),
             Self::Unexpected { step, now } => {
@@ -761,7 +784,11 @@ mod tests {
             gone: false,
         };
         let of = blanks(&[("tool", tool)]);
-        keep("app".into(), "delete", &[done], &[], vec![gone, there], &of).unwrap()
+        let keep_all = Keep {
+            blanks: of,
+            ..Keep::default()
+        };
+        keep("app".into(), &keep_all, &[&done], 0, vec![gone, there]).unwrap()
     }
 
     #[test]
@@ -811,7 +838,7 @@ mod tests {
 
     #[test]
     fn a_way_without_a_proof_or_with_a_point_is_not_kept() {
-        let none = keep(String::new(), "", &[], &[], vec![], &blanks(&[]));
+        let none = keep(String::new(), &Keep::default(), &[], 0, vec![]);
         assert_eq!(none, Err(Stop::NoProof));
         let look_before = Look::default();
         let mut point = Done {
@@ -826,7 +853,7 @@ mod tests {
             twice: false,
         };
         let proof = way("Saw").proof;
-        let kept = keep(String::new(), "", &[point], &[], proof, &blanks(&[]));
+        let kept = keep(String::new(), &Keep::default(), &[&point], 0, proof);
         assert_eq!(kept, Err(Stop::OnlyAPoint { step: 1 }));
     }
 
@@ -844,7 +871,7 @@ mod tests {
             sure: true,
             before: look_before,
         };
-        let kept = keep(String::new(), "", &[done], &[], vec![window], &blanks(&[]));
+        let kept = keep(String::new(), &Keep::default(), &[&done], 0, vec![window]);
         assert_eq!(kept, Err(Stop::ProofNotNew));
     }
 
@@ -913,9 +940,19 @@ mod tests {
                 gone: false,
             }]
         };
-        let keep = |steps: &[usize]| keep(String::new(), "", &done, steps, proof(), &blanks(&[]));
-        assert_eq!(keep(&[2]), Err(Stop::LeftOut { step: 2 }));
-        assert_eq!(keep(&[1, 2]).unwrap().steps.len(), 2);
+        let keep = |first: usize, steps: &[usize]| {
+            let some = Keep {
+                steps: steps.into(),
+                ..Keep::default()
+            };
+            let done: Vec<&Done> = done[first..].iter().collect();
+            keep(String::new(), &some, &done, first, proof())
+        };
+        assert_eq!(keep(0, &[2]), Err(Stop::LeftOut { step: 2 }));
+        assert_eq!(keep(0, &[1, 2]).unwrap().steps.len(), 2);
+        // Unless the job began there and the step before was something else.
+        assert_eq!(keep(1, &[2]).unwrap().steps.len(), 1);
+        assert_eq!(keep(1, &[1]), Err(Stop::NoSuchStep { step: 1 }));
     }
 
     #[test]

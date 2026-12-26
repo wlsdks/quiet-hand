@@ -2,6 +2,7 @@
 
 use std::{
     collections::BTreeMap,
+    sync::atomic::Ordering,
     thread::sleep,
     time::{Duration, Instant},
 };
@@ -13,14 +14,14 @@ use super::{
     hand::{BETWEEN_LOOKS, Hand},
 };
 use crate::{
-    Act, Asked, Change, Look, Mark, Outcome, Proof, Refusal, Report, Step, Stop, Target, Way,
+    Act, Asked, Change, Keep, Look, Mark, Outcome, Proof, Refusal, Report, Step, Stop, Way,
     difference,
     way::{self, Done},
 };
 
 /// A part may still be on its way, and so may a dialog or the proof.
 const COMES_WITHIN: Duration = Duration::from_secs(3);
-/// Each keeps the look before it.
+/// Each keeps the look before it, so the oldest are dropped.
 const MOST_DONE: usize = 60;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -55,8 +56,9 @@ impl Hand {
         report: &Report,
         after: Option<&Look>,
     ) {
-        if !self.noting || self.done.len() > MOST_DONE {
-            return;
+        if self.done.len() == MOST_DONE {
+            self.done.pop_front();
+            self.forgotten += 1;
         }
         let part = meant.and_then(|id| before.parts.iter().find(|p| p.id == id));
         let mark = meant.and_then(|id| way::mark(&before, id));
@@ -77,7 +79,7 @@ impl Hand {
             as_asked: report.asked == Asked::So,
             opens: way::opened(&report.change),
         };
-        self.done.push(Done {
+        self.done.push_back(Done {
             step,
             tellable,
             sure: report.outcome != Outcome::Unknown
@@ -86,33 +88,26 @@ impl Hand {
         });
     }
 
-    /// The acts done so far, in words, the first one being step 1.
-    pub fn steps(&self) -> Vec<String> {
-        self.done.iter().map(Done::told).collect()
+    /// The last acts, in words, each with its number.
+    pub fn steps(&self) -> Vec<(usize, String)> {
+        let numbers = self.forgotten + 1..;
+        numbers.zip(self.done.iter().map(Done::told)).collect()
     }
 
     /// Forgets them, so that the next act is step 1.
     pub fn forget_steps(&mut self) {
         self.done.clear();
+        self.forgotten = 0;
     }
 
-    /// Makes a way of what was done. `steps` leaves out the detours; none means
-    /// all. `shows` and `gone` name what proves the goal, as the app shows it now.
-    /// `blanks` are the values that will be others next time, by a name for each.
-    pub fn keep_way(
-        &mut self,
-        goal: &str,
-        steps: &[usize],
-        shows: &[Target],
-        gone: &[String],
-        blanks: &BTreeMap<String, String>,
-    ) -> Result<Way, Stop> {
-        if self.done.len() > MOST_DONE {
-            return Err(Stop::TooLong { most: MOST_DONE });
-        }
+    /// Makes a way of what was done.
+    pub fn keep_way(&mut self, keep: &Keep) -> Result<Way, Stop> {
+        let from = keep.from.unwrap_or(self.forgotten + 1);
+        let first = from.checked_sub(self.forgotten + 1);
+        let first = first.ok_or(Stop::NoSuchStep { step: from })?;
         let look = self.look().map_err(|r| refused(0, &r))?;
         let mut proof = Vec::new();
-        for target in shows {
+        for target in &keep.shows {
             let part = way::meant(&look, target).ok_or_else(|| Stop::ProofNotThere {
                 proof: way::named(target).into(),
             })?;
@@ -123,7 +118,7 @@ impl Hand {
                 gone: false,
             });
         }
-        proof.extend(gone.iter().map(|text| Proof {
+        proof.extend(keep.gone.iter().map(|text| Proof {
             part: Mark {
                 text: Some(text.clone()),
                 ..Mark::default()
@@ -137,11 +132,14 @@ impl Hand {
             });
         }
         let app = ax::bundle_id(self.pid).unwrap_or_default();
-        way::keep(app, goal, &self.done, steps, proof, blanks)
+        let done = self.done.range(first.min(self.done.len())..);
+        let done: Vec<&Done> = done.collect();
+        way::keep(app, keep, &done, from - 1, proof)
     }
 
     /// Goes a kept way with these values for its blanks. It never tries anything
-    /// else: where the app is not as it was, it stops and says where.
+    /// else: where the app is not as it was, it stops and says where. The steps that
+    /// were done are in [`Hand::steps`] then: do the rest and keep the way anew.
     pub fn go(&mut self, way: &Way, with: &BTreeMap<String, String>) -> Went {
         let started = Instant::now();
         let mut went = Went {
@@ -151,12 +149,13 @@ impl Hand {
             came_forward: false,
             took_ms: 0,
         };
-        self.noting = false;
+        // What is gone well counts as done now. If the way stops, the rest can be found
+        // by hand and all of it kept again: so a way learns.
+        self.forget_steps();
         went.ended = match self.go_all(way, with, &mut went) {
             Ok(ended) => ended,
             Err(stop) => Ended::Stopped(stop),
         };
-        self.noting = true;
         went.took_ms = started.elapsed().as_millis() as u64;
         went
     }
@@ -180,6 +179,9 @@ impl Hand {
             return Ok(Ended::AlreadySo);
         }
         for (n, step) in way.steps.iter().enumerate() {
+            if self.halt.load(Ordering::Relaxed) {
+                return Err(Stop::Halted { step: n + 1 });
+            }
             self.go_one(n + 1, step, went)?;
             went.steps_done = n + 1;
         }
