@@ -111,7 +111,7 @@ often the sample came to the front.
 
 | | Result |
 |---|---|
-| Tasks that reached their end, or were rightly refused | all, in every one of the last 6 rounds: 16 on each sample, and 3 menu commands on SwiftUI |
+| Tasks that reached their end, or were rightly refused | all, in every one of the last 6 rounds: 16 on each sample (17 since), and 3 menu commands on SwiftUI |
 | Sample in front, front app changed, pointer moved | 0, 0, 0 (the Tauri sample is built so that it can never be in front) |
 | One look | 45 parts: 4 ms; 3,617 parts: 184 ms (median of 20) |
 | One act with the look after it | mostly 0.2 to 0.4 s; a pop-up menu 0.3 to 0.7 s, once 2.2 s |
@@ -125,6 +125,10 @@ it was not made for, with tasks and scoring fixed beforehand by somebody who had
 | FSNotes, Yaak, Actual, an earlier version ([trial](trials/2026-12-26-unseen-apps.md)) | 39 of 45 | 37 of 45 | 32 of 45 |
 | Median time, model cost of one run, first row | 19 s, $0.10 | 32 s, $0.19 | 59 s, $0.61 |
 | Said done and was not, first row | 0 | 0 | 0 |
+
+**The same again without a model**: 13 of the 16 tasks in the first row were kept as ways and gone three times each from a fresh
+start: 39 of 39 reached the goal, median 2.5 s instead of 19 s, no model cost, none called reached that was not
+([trial](trials/2026-12-27-ways.md); these tasks were known by then).
 
 Against Cua Driver neither row shows a lead in tasks done; the lead is in time and cost. With the front allowed all three did 29
 or 30 of 30. On a copy of Ontology Atlas 20 of 20 tasks reached their end in each of three rounds

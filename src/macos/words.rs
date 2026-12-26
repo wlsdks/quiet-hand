@@ -1,6 +1,9 @@
 //! Text into fields.
 
-use std::{thread::sleep, time::Instant};
+use std::{
+    thread::sleep,
+    time::{Duration, Instant},
+};
 
 use objc2_core_foundation::CFString;
 
@@ -19,7 +22,7 @@ pub fn takes_text(part: &Part) -> bool {
 }
 
 /// Replaces the whole text.
-pub fn write(part: &Part, element: &Element, text: &str) -> Result<(), Refusal> {
+pub fn write(part: &Part, element: &Element, text: &str, within: Duration) -> Result<(), Refusal> {
     may_write(part, element)?;
     if part.value.as_deref().is_some_and(|v| v.contains(NO_LETTER)) {
         return Err(Refusal::WouldLose);
@@ -35,7 +38,7 @@ pub fn write(part: &Part, element: &Element, text: &str) -> Result<(), Refusal> 
         if now == text {
             return Ok(());
         }
-        if started.elapsed() > QUIET_FOR {
+        if started.elapsed() > within {
             return Err(Refusal::NotTaken { now });
         }
         sleep(BETWEEN_LOOKS);

@@ -24,6 +24,8 @@ pub(super) const ANSWER_WITHIN: f32 = 1.0;
 pub(super) const PRESS_ANSWER_WITHIN: f32 = 0.25;
 /// A press that changes nothing for this long has changed nothing.
 pub(super) const QUIET_FOR: Duration = Duration::from_millis(500);
+/// More than an app without a page needs to show a text it has taken.
+const ANSWERS_AT_ONCE: Duration = Duration::from_millis(150);
 const LONGEST_WAIT: Duration = Duration::from_secs(3);
 /// A busy app takes over a second to open a menu.
 pub(super) const MENU_OPENS_WITHIN: Duration = Duration::from_millis(1_500);
@@ -116,6 +118,7 @@ pub struct Hand {
     pub(super) staying: Option<Awake>,
     /// The act before opened a menu of the system.
     menu_was_open: bool,
+    shows_a_page: bool,
     /// What was done so far, for a way to keep.
     pub(super) done: Vec<Done>,
     /// Not while a kept way is gone.
@@ -182,6 +185,7 @@ impl Hand {
             awake: false,
             staying: None,
             menu_was_open: false,
+            shows_a_page: false,
             done: Vec::new(),
             noting: true,
             leave_front_app_alone: true,
@@ -388,8 +392,8 @@ impl Hand {
         // can keep them from it, but the person gets the front back at once.
         self.came_forward = false;
         let before = self.look()?;
-        let page = self.needs_sight || before.parts.iter().any(|p| p.role == "WebArea");
-        if page && !self.in_front() {
+        self.shows_a_page = before.parts.iter().any(|p| p.role == "WebArea");
+        if (self.needs_sight || self.shows_a_page) && !self.in_front() {
             match &mut self.staying {
                 Some(awake) => awake.again(self.menu_was_open),
                 none => *none = Awake::new(self.pid),
@@ -684,12 +688,15 @@ impl Hand {
     /// Some fields of a page drop a text while the page is not the active one.
     fn write(&mut self, part: &Part, element: &Element, text: &str) -> Result<(), Refusal> {
         let not_taken = |r: &Result<(), Refusal>| matches!(r, Err(Refusal::NotTaken { .. }));
-        let written = words::write(part, element, text);
+        // A page takes a text in its own time; other apps answer at once.
+        let page = self.needs_sight || self.shows_a_page;
+        let within = if page { QUIET_FOR } else { ANSWERS_AT_ONCE };
+        let written = words::write(part, element, text, within);
         if !not_taken(&written) {
             return written;
         }
         self.awake(|hand| {
-            let written = words::write(part, element, text);
+            let written = words::write(part, element, text, within);
             if !not_taken(&written) {
                 return written;
             }
@@ -714,7 +721,8 @@ impl Hand {
                         sent(ax::perform(&here, action, PRESS_ANSWER_WITHIN))?;
                         // The system lights the entry up, closes the menu and
                         // only then runs the command.
-                        if part.role == "MenuItem" {
+                        // An entry that a page draws may as well stay.
+                        if part.role == "MenuItem" && actions.iter().any(|a| a == "AXPick") {
                             self.wait_until_gone(part.id);
                         }
                         return Ok(());
