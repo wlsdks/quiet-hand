@@ -97,6 +97,9 @@ fn line(part: &Part) -> String {
     if !part.name.is_empty() {
         let _ = write!(out, " {}", quoted(&part.name, LONGEST));
     }
+    if let Some(words) = &part.beside {
+        let _ = write!(out, " (beside {})", quoted(words, LONGEST));
+    }
     if part.doubtful {
         out.push_str(DOUBTFUL);
     }

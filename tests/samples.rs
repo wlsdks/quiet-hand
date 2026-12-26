@@ -198,7 +198,16 @@ const TASKS: [Task; 15] = [
             to: "off".into(),
         });
         let pressed = s.hand.act(&Act::Key { key: Key::Space })?;
+        // It stays among the parts when the focus has left, and still says "off".
+        s.hand.act(&Act::Key { key: Key::Tab })?;
+        let later = s.hand.look()?;
+        let vouched = later
+            .parts
+            .iter()
+            .any(|p| p.role == "CheckBox" && p.name.is_empty() && p.value.is_some());
         Ok(hidden.value.is_none()
+            && hidden.beside.is_some()
+            && !vouched
             && refused.err() == Some(Refusal::Doubtful)
             && pressed.asked == Asked::Unknown
             && s.truth("quiet") == false)

@@ -204,16 +204,10 @@ impl Hand {
             return act(self);
         }
         if !self.may_borrow_the_front || !keys::hands_are_off() {
-            let awake = Awake::new(self.pid);
-            self.awake = true;
-            let result = act(self);
-            self.awake = false;
-            if awake.is_some() {
-                sleep(COMMAND_RUNS_WITHIN);
-            }
-            return result;
+            return self.awake(act);
         }
         self.borrowing = true;
+        self.staying = None;
         let _ = ax::set_true(&self.app, "AXFrontmost");
         let started = Instant::now();
         while !self.in_front() && started.elapsed() < FRONT_COMES_WITHIN {
@@ -223,6 +217,21 @@ impl Hand {
         sleep(COMMAND_RUNS_WITHIN);
         self.borrowing = false;
         self.give_the_front_back();
+        result
+    }
+
+    /// Runs `act` while the app takes itself for the active one.
+    pub(super) fn awake<T>(&mut self, act: impl FnOnce(&mut Self) -> T) -> T {
+        if self.staying.is_some() {
+            return act(self);
+        }
+        let awake = Awake::new(self.pid);
+        self.awake = true;
+        let result = act(self);
+        self.awake = false;
+        if awake.is_some() {
+            sleep(COMMAND_RUNS_WITHIN);
+        }
         result
     }
 

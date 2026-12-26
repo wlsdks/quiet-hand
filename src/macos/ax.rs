@@ -2,13 +2,14 @@
 
 use std::ptr::{NonNull, null};
 
+use objc2_app_kit::NSRunningApplication;
 use objc2_application_services::{
     AXCopyMultipleAttributeOptions, AXError, AXIsProcessTrustedWithOptions, AXUIElement, AXValue,
     AXValueType,
 };
 use objc2_core_foundation::{
     CFArray, CFAttributedString, CFBoolean, CFDictionary, CFNumber, CFRange, CFRetained, CFString,
-    CFType, CFURL, CGPoint, Type,
+    CFType, CFURL, CGPoint, CGSize, Type,
 };
 
 use objc2_core_graphics::{CGWindowListCopyWindowInfo, CGWindowListOption};
@@ -31,26 +32,32 @@ pub fn app(pid: i32) -> Element {
     unsafe { AXUIElement::new_application(pid) }
 }
 
-/// The app the person is in, if it is not `but`: of those with a window, the one
-/// that says it is in front. `but` may only take itself for that. The list of windows is asked for its owners only, not their titles.
-pub fn in_front_beside(but: &AXUIElement) -> Option<Element> {
+/// The app the person is in, unless it is `but`: of those with a window, the one
+/// in front. The list of windows is asked for its owners only, not their titles.
+pub fn in_front_beside(but: i32) -> Option<Element> {
     let windows = CGWindowListCopyWindowInfo(CGWindowListOption::OptionOnScreenOnly, 0)?;
     let windows: CFRetained<CFArray<CFDictionary<CFString, CFType>>> =
         unsafe { CFRetained::cast_unchecked(windows) };
     let owner = CFString::from_static_str("kCGWindowOwnerPID");
-    let mut asked = Vec::new();
+    let mut asked = vec![but];
     windows.iter().find_map(|window| {
         let pid = window.get(&owner)?.downcast_ref::<CFNumber>()?.as_i32()?;
         if asked.contains(&pid) {
             return None;
         }
         asked.push(pid);
-        let app = app(pid);
-        (&*app != but && says_front(&app)).then_some(app)
+        in_front(pid).then(|| app(pid))
     })
 }
 
-pub fn says_front(app: &AXUIElement) -> bool {
+/// Whether macOS has this app in front. The app itself is not asked: it can take
+/// itself for the active one. An object made earlier would tell what was then.
+pub fn in_front(pid: i32) -> bool {
+    NSRunningApplication::runningApplicationWithProcessIdentifier(pid).is_some_and(|a| a.isActive())
+}
+
+/// Whether the app takes itself for the active one.
+pub fn feels_active(app: &AXUIElement) -> bool {
     let front = value(app, "AXFrontmost").ok();
     front.and_then(|v| flag(&v)) == Some(true)
 }
@@ -129,6 +136,16 @@ pub fn position(window: &AXUIElement) -> Option<(f64, f64)> {
     let at = at.downcast_ref::<AXValue>()?;
     let read = unsafe { at.value(AXValueType::CGPoint, NonNull::from(&mut point).cast()) };
     read.then_some((point.x, point.y))
+}
+
+/// Where the part stands: x, y, width, height.
+pub fn frame(element: &AXUIElement) -> Option<(f64, f64, f64, f64)> {
+    let (x, y) = position(element)?;
+    let size = value(element, "AXSize").ok()?;
+    let mut read = CGSize::ZERO;
+    let size = size.downcast_ref::<AXValue>()?;
+    let read_it = unsafe { size.value(AXValueType::CGSize, NonNull::from(&mut read).cast()) };
+    read_it.then_some((x, y, read.width, read.height))
 }
 
 pub fn move_to(window: &AXUIElement, (x, y): (f64, f64)) -> Result<(), AXError> {

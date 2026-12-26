@@ -7,6 +7,7 @@ use std::{
 use objc2_application_services::AXError;
 
 use super::{
+    awake::Awake,
     ax::{self, Element, Names},
     keys, peek, words,
 };
@@ -59,6 +60,9 @@ const ASKED: [&str; 11] = [
 
 /// How far out from a text the thing to press may lie.
 const MOST_STEPS_OUT: usize = 6;
+/// Asking where every text stands takes time, and in a long list of boxes it
+/// would be asked at every look.
+const MOST_NAMELESS: usize = 40;
 /// How far behind its label a control may stand.
 const MOST_PARTS_TO_CONTROL: usize = 6;
 
@@ -102,6 +106,10 @@ pub struct Hand {
     pub(super) borrowing: bool,
     /// The app takes itself for the active one, but is not in front.
     pub(super) awake: bool,
+    /// The same for as long as this hand works a page: a page that is not the
+    /// active one gets no focus events, and a field that suggests entries drops
+    /// its text the moment the page stops being it.
+    pub(super) staying: Option<Awake>,
     /// Refuse to act while the person has the app in front.
     pub leave_front_app_alone: bool,
     /// Some apps switch their commands off unless they are in front. With this
@@ -162,6 +170,7 @@ impl Hand {
             came_forward: false,
             borrowing: false,
             awake: false,
+            staying: None,
             leave_front_app_alone: true,
             may_borrow_the_front: false,
             may_move_the_window: true,
@@ -169,9 +178,7 @@ impl Hand {
     }
 
     pub fn in_front(&self) -> bool {
-        // An app that takes itself for the active one says that it is in front.
-        // It is not while the person's app says so too.
-        ax::says_front(&self.app) && !self.persons_app.as_ref().is_some_and(|a| ax::says_front(a))
+        ax::in_front(self.pid)
     }
 
     /// Reads every window. The menu bar is left out: its first menu names the
@@ -300,25 +307,58 @@ impl Hand {
                 if !known && (part.name.is_empty() || came_alone) {
                     self.doubted.insert(part.id);
                 }
-            } else {
+            } else if !self.doubted.contains(&part.id) {
                 self.open_switches.insert(part.id);
                 self.open_names.insert(part.name.clone());
-                self.doubted.remove(&part.id);
             }
             // One that reads differently after all does tell.
             self.mute
                 .retain(|id, read| *id != part.id || *read == part.value);
-            if self.doubted.contains(&part.id) || self.mute.contains_key(&part.id) {
-                part.doubtful = true;
+            // A hidden box stays among the parts after it has lost the focus,
+            // and a page that hides one hides them all.
+            part.doubtful = self.doubted.contains(&part.id)
+                || self.mute.contains_key(&part.id)
+                || part.name.is_empty() && !self.doubted.is_empty();
+            if part.doubtful {
                 part.value = None;
             }
+        }
+        self.tell_what_is_beside(look);
+    }
+
+    /// The words drawn on the same line, for a switch without a name.
+    fn tell_what_is_beside(&self, look: &mut Look) {
+        let nameless = |p: &Part| is_a_switch(&p.role) && p.name.is_empty();
+        let count = look.parts.iter().filter(|p| nameless(p)).count();
+        if count == 0 || count > MOST_NAMELESS {
+            return;
+        }
+        let frame = |p: &Part| self.parts.get(&p.id).and_then(|e| ax::frame(e));
+        let texts: Vec<_> = look
+            .parts
+            .iter()
+            .filter(|p| p.role == "StaticText")
+            .filter_map(|p| Some((frame(p)?, p.value.as_ref().or(Some(&p.name))?.clone())))
+            .filter(|(_, words)| !words.trim().is_empty())
+            .collect();
+        for part in look.parts.iter_mut().filter(|p| nameless(p)) {
+            let Some((x, y, w, h)) = frame(part) else {
+                continue;
+            };
+            let middle = y + h / 2.0;
+            let gap = |(tx, _, tw, _): (f64, f64, f64, f64)| (tx - x - w).max(x - tx - tw);
+            part.beside = texts
+                .iter()
+                .filter(|((_, ty, _, th), _)| middle > *ty && middle < ty + th)
+                .min_by(|a, b| gap(a.0).total_cmp(&gap(b.0)))
+                .map(|(_, words)| words.clone());
         }
     }
 
     /// Does one act and tells what the app shows differently afterwards.
     pub fn act(&mut self, act: &Act) -> Result<Report, Refusal> {
         let started = Instant::now();
-        self.persons_app = ax::in_front_beside(&self.app);
+        self.persons_app = ax::in_front_beside(self.pid);
         // Left in front by nobody's hand, an app may be worked there.
         let nobody_uses_it = || self.may_borrow_the_front && keys::hands_are_off();
         if self.leave_front_app_alone && self.in_front() && !nobody_uses_it() {
@@ -328,6 +368,10 @@ impl Hand {
         // can keep them from it, but the person gets the front back at once.
         self.came_forward = false;
         let before = self.look()?;
+        let page = self.chromium || before.parts.iter().any(|p| p.role == "WebArea");
+        if page && self.staying.is_none() && !self.in_front() {
+            self.staying = Awake::new(self.pid);
+        }
         let mut aim = None;
         let mut blind = false;
         match act {
@@ -338,7 +382,7 @@ impl Hand {
             }
             Act::Write { part, text } => {
                 let (part, element) = self.find(&before, part, words::takes_text)?;
-                words::write(&part, &element, text)?;
+                self.write(&part, &element, text)?;
                 aim = Some(Aim::whole(part, text));
             }
             Act::Set { part, to } => {
@@ -473,6 +517,7 @@ impl Hand {
             role,
             secret,
             doubtful: false,
+            beside: None,
         };
         Ok((
             part,
@@ -589,7 +634,18 @@ impl Hand {
         if part.role == "PopUpButton" {
             return self.choose(before, part, element, to);
         }
-        words::write(part, element, to)
+        self.write(part, element, to)
+    }
+
+    /// Some fields of a page drop a text while the page is not the active one.
+    fn write(&mut self, part: &Part, element: &Element, text: &str) -> Result<(), Refusal> {
+        let written = words::write(part, element, text);
+        match written {
+            Err(Refusal::NotTaken { .. }) if !self.in_front() => {
+                self.awake(|_| words::write(part, element, text))
+            }
+            written => written,
+        }
     }
 
     /// Presses the part, or what it lies in: a person clicks the words on a

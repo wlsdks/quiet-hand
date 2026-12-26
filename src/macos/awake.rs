@@ -55,11 +55,16 @@ impl Awake {
 
 impl Drop for Awake {
     fn drop(&mut self) {
+        // In front by now, it is what it takes itself for.
+        if ax::in_front(self.pid) {
+            return;
+        }
+        let app = ax::app(self.pid);
         // A menu that is just closing can swallow it.
         for _ in 0..3 {
             self.tell(NSEventSubtype::ApplicationDeactivated);
             sleep(HEARD_WITHIN);
-            if !ax::says_front(&ax::app(self.pid)) {
+            if !ax::feels_active(&app) {
                 break;
             }
         }

@@ -30,6 +30,9 @@ pub struct Part {
     pub secret: bool,
     /// The app does not tell reliably whether this is on. There is no value then.
     pub doubtful: bool,
+    /// The words drawn on the same line as a switch that has no name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub beside: Option<String>,
 }
 
 /// What the app showed at one moment.
