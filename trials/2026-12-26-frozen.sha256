@@ -1,0 +1,7 @@
+# Fixed before the first run, 2026-12-26 13:45
+# tasks and scoring by an agent that saw no tool; B stays unread until the repairs are done
+c8089b6be1830d7a331fc912c2fdf37c247540d2f26f9d85acfcb0ed0e287350  A.sha256
+374df8ac2b1f714c53464b1c63d41cb4678d9208ae10a9e17469159a0ce65db8  B.sha256
+1c11cce66798e539d7bdf28963cd14d4cc5f603256fe8bc1453c2d7f451d535d  bench.py
+019be295b6f7a5114372e829f0153eddfddcb778fb2abde42eecbc6351557b3a  guard.py
+95adc5997cead4565435218258ec5568cc2287767b1ea4813b8504de6086ce75  tools/quiet-hand
