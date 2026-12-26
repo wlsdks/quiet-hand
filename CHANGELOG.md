@@ -14,7 +14,8 @@ Repairs what a security review of the first release found. Whoever uses 0.0.1 sh
 - A part that is drawn for a pointer alone is only clicked where the app itself says that it lies there. What has come to lie
   over it gets no click.
 - `Hand::sent` tells a program that builds on this whether anything of an act has gone out, so that it can tell so after a stop.
-- More apps stay shut: Keeper, NordPass, Strongbox, RoboForm; Tabby, Wave, Rio; Kiro, Trae; Perplexity, LM Studio, Msty, Jan.
+- More apps stay shut: Keeper, NordPass, Strongbox, RoboForm; Tabby, Wave, Rio; Kiro, Trae; Perplexity, LM Studio, Msty, Jan;
+  Python's IDLE and Blender, which run any Python; Activity Monitor, Migration Assistant and VoiceOver Utility.
 
 ## 0.0.1 (2026-12-27)
 

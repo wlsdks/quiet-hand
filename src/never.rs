@@ -20,6 +20,8 @@ const NEVER: &[&str] = &[
     "com.raphaelamorim.rio",
     "dev.commandline.waveterm",
     "org.tabby",
+    "org.python.",
+    "org.blenderfoundation.",
     // What runs scripts at the press of a key.
     "com.raycast.",
     "com.runningwithcrayons.alfred",
@@ -51,7 +53,10 @@ const NEVER: &[&str] = &[
     // Settings and secrets.
     "com.apple.systempreferences",
     "com.apple.keychainaccess",
+    "com.apple.activitymonitor",
     "com.apple.diskutility",
+    "com.apple.migrateassistant",
+    "com.apple.voiceoverutility",
     "com.apple.passwords",
     "com.apple.securityagent",
     "com.apple.localauthentication",
@@ -102,6 +107,8 @@ mod tests {
             "com.1password.1password",
             "com.microsoft.VSCode",
             "com.apple.systempreferences",
+            "org.python.IDLE",
+            "com.apple.ActivityMonitor",
         ] {
             assert!(never(id), "{id}");
         }
