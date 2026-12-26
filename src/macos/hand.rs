@@ -15,6 +15,7 @@ use super::{
 };
 use crate::{
     Act, Asked, Key, Look, Outcome, Part, Refusal, Report, Target, difference, model::is_a_switch,
+    way::Done,
 };
 
 const MOST_PARTS: usize = 5_000;
@@ -23,6 +24,8 @@ pub(super) const ANSWER_WITHIN: f32 = 1.0;
 pub(super) const PRESS_ANSWER_WITHIN: f32 = 0.25;
 /// A press that changes nothing for this long has changed nothing.
 pub(super) const QUIET_FOR: Duration = Duration::from_millis(500);
+/// More than an app without a page needs to show a text it has taken.
+const ANSWERS_AT_ONCE: Duration = Duration::from_millis(150);
 const LONGEST_WAIT: Duration = Duration::from_secs(3);
 /// A busy app takes over a second to open a menu.
 pub(super) const MENU_OPENS_WITHIN: Duration = Duration::from_millis(1_500);
@@ -115,6 +118,11 @@ pub struct Hand {
     pub(super) staying: Option<Awake>,
     /// The act before opened a menu of the system.
     menu_was_open: bool,
+    shows_a_page: bool,
+    /// What was done so far, for a way to keep.
+    pub(super) done: Vec<Done>,
+    /// Not while a kept way is gone.
+    pub(super) noting: bool,
     /// Refuse to act while the person has the app in front.
     pub leave_front_app_alone: bool,
     /// Some apps switch their commands off unless they are in front. With this
@@ -177,6 +185,9 @@ impl Hand {
             awake: false,
             staying: None,
             menu_was_open: false,
+            shows_a_page: false,
+            done: Vec::new(),
+            noting: true,
             leave_front_app_alone: true,
             may_borrow_the_front: false,
             may_move_the_window: true,
@@ -381,8 +392,8 @@ impl Hand {
         // can keep them from it, but the person gets the front back at once.
         self.came_forward = false;
         let before = self.look()?;
-        let page = self.needs_sight || before.parts.iter().any(|p| p.role == "WebArea");
-        if page && !self.in_front() {
+        self.shows_a_page = before.parts.iter().any(|p| p.role == "WebArea");
+        if (self.needs_sight || self.shows_a_page) && !self.in_front() {
             match &mut self.staying {
                 Some(awake) => awake.again(self.menu_was_open),
                 none => *none = Awake::new(self.pid),
@@ -394,9 +405,11 @@ impl Hand {
         );
         let mut aim = None;
         let mut blind = false;
+        let mut meant = None;
         match act {
             Act::Press { part } => {
                 let (part, element) = self.find(&before, part, can_be_pressed)?;
+                meant = Some(part.id);
                 blind = part.doubtful;
                 self.press(&part, &element)?;
             }
@@ -408,20 +421,24 @@ impl Hand {
             }
             Act::Write { part, text } => {
                 let (part, element) = self.find(&before, part, words::takes_text)?;
+                meant = Some(part.id);
                 self.write(&part, &element, text)?;
                 aim = Some(Aim::whole(part, text));
             }
             Act::Set { part, to } => {
                 let (part, element) = self.find_control(&before, part, to)?;
+                meant = Some(part.id);
                 self.set(&before, &part, &element, to)?;
                 aim = Some(Aim::whole(part, to));
             }
             Act::Mark { part, text } => {
                 let (part, element) = self.find(&before, part, words::takes_text)?;
+                meant = Some(part.id);
                 words::mark(&part, &element, text)?;
             }
             Act::Append { part, text } => {
                 let (part, element) = self.find(&before, part, words::takes_text)?;
+                meant = Some(part.id);
                 words::append(&part, &element, text)?;
                 aim = Some(Aim {
                     behind: true,
@@ -429,20 +446,24 @@ impl Hand {
                 });
             }
             Act::MenuOf { part, path } => {
-                let (_, element) = self.find(&before, part, |_| true)?;
+                let (part, element) = self.find(&before, part, |_| true)?;
+                meant = Some(part.id);
                 self.menu_of(&before, &element, path)?;
             }
             Act::Offer { part, name } => {
-                let (_, element) = self.find(&before, part, |p| p.offers.contains(name))?;
+                let (part, element) = self.find(&before, part, |p| p.offers.contains(name))?;
+                meant = Some(part.id);
                 self.offer(&element, name)?;
             }
             Act::Key { key } => {
                 blind = matches!(key, Key::Space | Key::Enter)
                     && before.parts.iter().any(|p| p.focused && p.doubtful);
+                meant = before.parts.iter().rfind(|p| p.focused).map(|p| p.id);
                 self.key(*key)?;
             }
             Act::Choose { part, option } => {
                 let (part, element) = self.find(&before, part, |p| p.pressable)?;
+                meant = Some(part.id);
                 self.choose(&before, &part, &element, option)?;
                 // A menu of commands shows no choice of its own.
                 aim = part.value.is_some().then(|| Aim::whole(part, option));
@@ -454,20 +475,21 @@ impl Hand {
             let focus = |look: &Look| look.parts.iter().rfind(|p| p.focused).cloned();
             focus(after).filter(|now| focus(&before).is_none_or(|was| was.id != now.id))
         });
-        report.asked = match (aim, after) {
+        report.asked = match (aim, &after) {
             // Pressed, and it reads as before: the app does not tell what it did.
             // Pressing again could undo it.
-            (Some(aim), Some(after)) if aim.pressed_in_vain(&after) => {
+            (Some(aim), Some(after)) if aim.pressed_in_vain(after) => {
                 self.mute.insert(aim.part.id, aim.part.value);
                 Asked::Unknown
             }
-            (Some(aim), Some(after)) => aim.met_by(&after),
+            (Some(aim), Some(after)) => aim.met_by(after),
             (Some(_), None) => Asked::Unknown,
             (None, _) if blind => Asked::Unknown,
             (None, _) => Asked::NoEnd,
         };
         report.came_forward = self.came_forward;
         report.took_ms = started.elapsed().as_millis() as u64;
+        self.note(act, meant, before, &report, after.as_ref());
         Ok(report)
     }
 
@@ -666,12 +688,15 @@ impl Hand {
     /// Some fields of a page drop a text while the page is not the active one.
     fn write(&mut self, part: &Part, element: &Element, text: &str) -> Result<(), Refusal> {
         let not_taken = |r: &Result<(), Refusal>| matches!(r, Err(Refusal::NotTaken { .. }));
-        let written = words::write(part, element, text);
+        // A page takes a text in its own time; other apps answer at once.
+        let page = self.needs_sight || self.shows_a_page;
+        let within = if page { QUIET_FOR } else { ANSWERS_AT_ONCE };
+        let written = words::write(part, element, text, within);
         if !not_taken(&written) {
             return written;
         }
         self.awake(|hand| {
-            let written = words::write(part, element, text);
+            let written = words::write(part, element, text, within);
             if !not_taken(&written) {
                 return written;
             }
@@ -696,7 +721,8 @@ impl Hand {
                         sent(ax::perform(&here, action, PRESS_ANSWER_WITHIN))?;
                         // The system lights the entry up, closes the menu and
                         // only then runs the command.
-                        if part.role == "MenuItem" {
+                        // An entry that a page draws may as well stay.
+                        if part.role == "MenuItem" && actions.iter().any(|a| a == "AXPick") {
                             self.wait_until_gone(part.id);
                         }
                         return Ok(());

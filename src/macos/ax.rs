@@ -56,6 +56,11 @@ pub fn in_front(pid: i32) -> bool {
     NSRunningApplication::runningApplicationWithProcessIdentifier(pid).is_some_and(|a| a.isActive())
 }
 
+pub fn bundle_id(pid: i32) -> Option<String> {
+    let app = NSRunningApplication::runningApplicationWithProcessIdentifier(pid)?;
+    Some(app.bundleIdentifier()?.to_string())
+}
+
 /// Whether the app takes itself for the active one.
 pub fn feels_active(app: &AXUIElement) -> bool {
     let front = value(app, "AXFrontmost").ok();

@@ -14,16 +14,16 @@ use super::{
     },
     keys,
 };
-use crate::{Look, Part, Refusal};
+use crate::{Key, Look, Part, Refusal};
 
 /// How far out from a part its menu may hang: a row leaves it to its table.
 const MOST_STEPS_OUT: usize = 8;
 /// The longest the app may be in front for one command.
 const LONGEST_BORROWED: Duration = Duration::from_millis(900);
 const FRONT_COMES_WITHIN: Duration = Duration::from_millis(300);
-/// A command starts after its menu has closed and needs the front until then.
 /// Time for an app to say anew what is on. Its menu is open meanwhile.
 const SAYS_ANEW_WITHIN: Duration = Duration::from_millis(200);
+/// A command starts after its menu has closed and needs the front until then.
 const COMMAND_RUNS_WITHIN: Duration = Duration::from_millis(150);
 
 impl Hand {
@@ -189,31 +189,59 @@ impl Hand {
         let owner = menu_owner.ok_or(Refusal::NoMenu)?;
         sent(ax::perform(&owner, "AXShowMenu", PRESS_ANSWER_WITHIN))?;
         let started = Instant::now();
+        let mut drawn = Vec::new();
         while started.elapsed() < MENU_OPENS_WITHIN {
             sleep(BETWEEN_LOOKS);
             let look = self.look()?;
-            let new: Vec<Part> = look
-                .parts
-                .iter()
-                .filter(|p| !known.contains(&p.id))
-                .cloned()
-                .collect();
-            let native = new.iter().any(|p| p.role == "MenuItem");
-            if native {
-                return self.pick_from(&new, path);
+            let (in_page, of_the_system) = new_parts(&look, &known);
+            if of_the_system.iter().any(|p| p.role == "MenuItem") {
+                return self.pick_from(&of_the_system, path);
             }
-            let Some(first) = path.first() else {
-                if new.iter().any(|p| p.pressable) {
+            drawn = in_page;
+            let Some((first, inner)) = path.split_first() else {
+                if drawn.iter().any(|p| p.pressable) {
                     return Ok(());
                 }
                 continue;
             };
-            if let Some(entry) = new.iter().find(|p| p.pressable && p.name == *first) {
-                let element = self.parts[&entry.id].clone();
-                return self.press(entry, &element);
+            if let Some(entry) = drawn.iter().find(|p| p.pressable && p.name == *first) {
+                self.press_drawn(entry)?;
+                return inner.iter().try_for_each(|n| self.pick_drawn(n, &known));
             }
         }
-        Err(Refusal::NoMenu)
+        self.leave_drawn(&drawn)
+    }
+
+    /// An entry of a menu that the page itself draws, below the one before.
+    fn pick_drawn(&mut self, name: &str, known: &HashSet<u32>) -> Result<(), Refusal> {
+        let started = Instant::now();
+        let mut drawn = Vec::new();
+        while started.elapsed() < MENU_OPENS_WITHIN {
+            sleep(BETWEEN_LOOKS);
+            drawn = new_parts(&self.look()?, known).0;
+            if let Some(entry) = drawn.iter().find(|p| p.pressable && p.name == *name) {
+                return self.press_drawn(entry);
+            }
+        }
+        self.leave_drawn(&drawn)
+    }
+
+    fn press_drawn(&mut self, entry: &Part) -> Result<(), Refusal> {
+        if !entry.enabled {
+            let _ = keys::press(self.pid, Key::Escape);
+            return Err(Refusal::SwitchedOff);
+        }
+        let element = self.parts[&entry.id].clone();
+        self.press(entry, &element)
+    }
+
+    /// Tells the entries that are there and shuts the menu.
+    fn leave_drawn(&self, drawn: &[Part]) -> Result<(), Refusal> {
+        if !drawn.iter().any(|p| p.role == "MenuItem") {
+            return Err(Refusal::NoMenu);
+        }
+        let _ = keys::press(self.pid, Key::Escape);
+        Err(told(drawn.iter().filter(|p| p.role == "MenuItem")))
     }
 
     /// Apps send many commands to the window in front, and from behind they reach
@@ -375,6 +403,30 @@ impl Hand {
             sent(ax::perform(&here, "AXPress", PRESS_ANSWER_WITHIN))
         })
     }
+}
+
+/// What has come up, apart what a page draws and what the system does.
+fn new_parts(look: &Look, known: &HashSet<u32>) -> (Vec<Part>, Vec<Part>) {
+    let mut page = None;
+    let mut new = (Vec::new(), Vec::new());
+    for part in &look.parts {
+        if page.is_some_and(|depth| part.depth <= depth) {
+            page = None;
+        }
+        if page.is_none() && part.role == "WebArea" {
+            page = Some(part.depth);
+        }
+        if known.contains(&part.id) {
+            continue;
+        }
+        let side = if page.is_some() {
+            &mut new.0
+        } else {
+            &mut new.1
+        };
+        side.push(part.clone());
+    }
+    new
 }
 
 fn off_behind(refusal: Refusal) -> Refusal {
