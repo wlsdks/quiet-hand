@@ -112,6 +112,8 @@ pub struct Hand {
     /// active one gets no focus events, and a field that suggests entries drops
     /// its text the moment the page stops being it.
     pub(super) staying: Option<Awake>,
+    /// The act before opened a menu of the system.
+    menu_was_open: bool,
     /// Refuse to act while the person has the app in front.
     pub leave_front_app_alone: bool,
     /// Some apps switch their commands off unless they are in front. With this
@@ -173,6 +175,7 @@ impl Hand {
             borrowing: false,
             awake: false,
             staying: None,
+            menu_was_open: false,
             leave_front_app_alone: true,
             may_borrow_the_front: false,
             may_move_the_window: true,
@@ -373,10 +376,14 @@ impl Hand {
         let page = self.chromium || before.parts.iter().any(|p| p.role == "WebArea");
         if page && !self.in_front() {
             match &mut self.staying {
-                Some(awake) => awake.again(),
+                Some(awake) => awake.again(self.menu_was_open),
                 none => *none = Awake::new(self.pid),
             }
         }
+        self.menu_was_open = matches!(
+            act,
+            Act::Choose { .. } | Act::Menu { .. } | Act::MenuOf { .. }
+        );
         let mut aim = None;
         let mut blind = false;
         match act {

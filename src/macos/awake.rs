@@ -28,17 +28,25 @@ impl Awake {
     pub fn new(pid: i32) -> Option<Self> {
         let window = foremost_window(pid)?.number as isize;
         let mut awake = Self { pid, window };
-        awake.again();
+        awake.again(false);
         Some(awake)
     }
 
     /// The app may have lost it meanwhile: the person went to another app, or
     /// another window of its own came.
-    pub fn again(&mut self) {
+    ///
+    /// Behind a system menu the window stops being the key one, and a click alone
+    /// does not always make it so again: the app has to go to rest first.
+    pub fn again(&mut self, after_a_menu: bool) {
         if let Some(window) = foremost_window(self.pid) {
             self.window = window.number as isize;
         }
-        if !ax::feels_active(&ax::app(self.pid)) {
+        let app = ax::app(self.pid);
+        if after_a_menu && !ax::in_front(self.pid) {
+            self.tell(NSEventSubtype::ApplicationDeactivated);
+            sleep(HEARD_WITHIN);
+        }
+        if !ax::feels_active(&app) {
             self.tell(NSEventSubtype::ApplicationActivated);
             sleep(HEARD_WITHIN);
         }

@@ -3,9 +3,10 @@
 set -e
 cd "$(dirname "$0")"
 mkdir -p build
-swiftc -O swiftui/main.swift -o build/swiftui &
-(cargo build --quiet --manifest-path tauri/Cargo.toml --target-dir build/cargo && cp build/cargo/debug/quiet-hand-tauri-sample build/tauri) &
-swiftc -O watch.swift -o build/watch &
+jobs=""
+swiftc -O swiftui/main.swift -o build/swiftui & jobs="$jobs $!"
+(cargo build --quiet --manifest-path tauri/Cargo.toml --target-dir build/cargo && cp build/cargo/debug/quiet-hand-tauri-sample build/tauri) & jobs="$jobs $!"
+swiftc -O watch.swift -o build/watch & jobs="$jobs $!"
 (
   cd electron
   [ -d node_modules/electron ] || npm install --ignore-scripts --no-audit --no-fund --silent
@@ -16,5 +17,6 @@ swiftc -O watch.swift -o build/watch &
     rm -rf node_modules/electron/dist
     ditto -xk "$zip" node_modules/electron/dist
   fi
-) &
-wait
+) & jobs="$jobs $!"
+# One failed build fails the whole; a bare `wait` would hide it.
+for job in $jobs; do wait "$job"; done
