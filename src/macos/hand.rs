@@ -211,7 +211,9 @@ impl Hand {
     /// Does one act and tells what the app shows differently afterwards.
     pub fn act(&mut self, act: &Act) -> Result<Report, Refusal> {
         let started = Instant::now();
-        if self.leave_front_app_alone && self.in_front() {
+        // Left in front by nobody's hand, an app may be worked there.
+        let nobody_uses_it = || self.may_borrow_the_front && keys::hands_are_off();
+        if self.leave_front_app_alone && self.in_front() && !nobody_uses_it() {
             return Err(Refusal::InFront);
         }
         // Some apps bring themselves forward when they open a dialog. Nobody
