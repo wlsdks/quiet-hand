@@ -6,8 +6,20 @@
 fn main() -> std::process::ExitCode {
     use std::io::{BufRead, Write};
 
-    use quiet_hand::{Act, Hand, as_text, report_as_text};
+    use quiet_hand::{Act, Hand, Target, Way, as_text, report_as_text};
     use serde_json::{Value, json};
+
+    #[derive(serde::Deserialize)]
+    struct Keep {
+        goal: String,
+        #[serde(default)]
+        steps: Vec<usize>,
+        shows: Vec<Target>,
+        #[serde(default)]
+        gone: Vec<String>,
+        #[serde(default)]
+        blanks: std::collections::BTreeMap<String, String>,
+    }
 
     let Some(pid) = std::env::args()
         .skip(1)
@@ -40,6 +52,32 @@ fn main() -> std::process::ExitCode {
                         json!({"picture": file, "width": width, "height": height})
                     }
                     Err(refusal) => said(&refusal),
+                }
+            }
+            Ok(v) if v.get("steps").is_some() => json!({"steps": hand.steps()}),
+            Ok(v) if v.get("forget_steps").is_some() => {
+                hand.forget_steps();
+                json!({"steps": []})
+            }
+            Ok(mut v) if v.get("keep_way").is_some() => {
+                match serde_json::from_value::<Keep>(v["keep_way"].take()) {
+                    Ok(k) => match hand.keep_way(&k.goal, &k.steps, &k.shows, &k.gone, &k.blanks) {
+                        Ok(way) => json!({"way": way}),
+                        Err(stop) => json!({"stop": stop, "told": stop.to_string()}),
+                    },
+                    Err(error) => json!({"error": error.to_string()}),
+                }
+            }
+            Ok(mut v) if v.get("go").is_some() => {
+                let with = serde_json::from_value(v["with"].take()).unwrap_or_default();
+                match serde_json::from_value::<Way>(v["go"].take()) {
+                    Ok(way) => {
+                        let went = hand.go(&way, &with);
+                        let mut answer = json!(went);
+                        answer["told"] = went.to_string().into();
+                        answer
+                    }
+                    Err(error) => json!({"error": error.to_string()}),
                 }
             }
             Ok(v) => match serde_json::from_value::<Act>(v) {

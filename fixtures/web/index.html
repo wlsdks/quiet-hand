@@ -7,6 +7,7 @@
 <label><input type="checkbox" id="shared"> Shared</label>
 <label>Secret <input type="password" id="secret" value="hunter2"></label>
 <div id="card" role="button" tabindex="0">Count me</div>
+<div id="menu" role="menu" hidden><div role="menuitem" tabindex="-1" id="ten">Set to ten</div><div role="menuitem" tabindex="-1" id="more">More</div><div role="menuitem" tabindex="-1" id="clear" hidden>Back to none</div></div>
 <button id="ask">Remove all</button> <button id="save">Save</button> <button id="off" disabled>Send</button>
 <p><label>Most <input id="most" value="5"></label> <span>Quiet <span id="drawn">[x]</span><input type="checkbox" id="quiet" aria-hidden="true" style="opacity:0"></span>
 <span role="switch" aria-checked="false" aria-label="Stubborn" id="stubborn" tabindex="0">( )</span></p>
@@ -31,6 +32,12 @@ $("find").oninput = draw;
 $("kind").onchange = () => { state.kind = $("kind").value; tell(); };
 $("shared").onchange = () => { state.shared = $("shared").checked; tell(); };
 $("card").onclick = () => { state.count++; $("card").textContent = "Counted " + state.count; tell(); };
+// A menu that the page draws itself.
+$("card").oncontextmenu = (e) => { e.preventDefault(); $("clear").hidden = true; $("menu").hidden = false; };
+const count = (n) => { state.count = n; $("card").textContent = "Counted " + n; $("menu").hidden = true; tell(); };
+$("ten").onclick = () => count(10); $("clear").onclick = () => count(0);
+$("more").onclick = () => { $("clear").hidden = false; };
+addEventListener("keydown", (e) => { if (e.key === "Escape") $("menu").hidden = true; });
 $("ask").onclick = () => $("sure").showModal();
 $("cancel").onclick = () => { $("sure").close(); $("note").textContent = "Kept"; tell(); };
 $("yes").onclick = () => { state.tools = []; $("sure").close(); draw(); };

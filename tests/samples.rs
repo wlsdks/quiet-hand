@@ -4,14 +4,18 @@
 #![cfg(target_os = "macos")]
 
 use std::{
+    collections::BTreeMap,
     fs,
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Child, Command, Stdio},
+    sync::atomic::{AtomicU32, Ordering},
     thread::sleep,
     time::{Duration, Instant},
 };
 
-use quiet_hand::{Act, Asked, Hand, Key, Outcome, Refusal, Report, Target, as_text};
+use quiet_hand::{
+    Act, Asked, Ended, Hand, Key, Outcome, Refusal, Report, Stop, Target, Way, as_text,
+};
 use serde_json::Value;
 
 struct Sample {
@@ -25,6 +29,8 @@ impl Drop for Sample {
     fn drop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
+        let _ = fs::remove_file(&self.state);
+        let _ = fs::remove_dir_all(profile(&self.state));
     }
 }
 
@@ -35,10 +41,25 @@ fn named(name: &str) -> Target {
     }
 }
 
+fn profile(state: &Path) -> PathBuf {
+    state.with_extension("profile")
+}
+
+fn fixtures() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("fixtures")
+}
+
 impl Sample {
     fn start(name: &'static str) -> Self {
-        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("fixtures");
-        let state = root.join(format!("build/{name}-{}.json", std::process::id()));
+        Self::with_page(name, &fixtures().join("web/index.html"))
+    }
+
+    fn with_page(name: &'static str, page: &Path) -> Self {
+        // Several of one kind run at the same time.
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let root = fixtures();
+        let nth = NEXT.fetch_add(1, Ordering::Relaxed);
+        let state = root.join(format!("build/{name}-{}-{nth}.json", std::process::id()));
         let _ = fs::remove_file(&state);
         let mut command = if name == "electron" {
             let mut c =
@@ -46,13 +67,15 @@ impl Sample {
                     "electron/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron",
                 ));
             c.arg(root.join("electron"));
+            // Several that share one profile can keep each other from starting.
+            c.arg(format!("--user-data-dir={}", profile(&state).display()));
             c
         } else {
             Command::new(root.join("build").join(name))
         };
         let child = command
             .env("STATE", &state)
-            .env("PAGE", root.join("web/index.html"))
+            .env("PAGE", page)
             .stderr(Stdio::null())
             .spawn()
             .expect("run fixtures/build.sh first");
@@ -64,7 +87,7 @@ impl Sample {
         let mut hand = Hand::on(child.id() as i32).expect("permission");
         while !hand
             .look()
-            .is_ok_and(|l| l.parts.iter().any(|p| p.name == "Add"))
+            .is_ok_and(|l| l.parts.iter().any(|p| p.name == "Remove all"))
         {
             assert!(
                 Instant::now() < until,
@@ -110,7 +133,7 @@ impl Sample {
 
 type Task = (&'static str, fn(&mut Sample) -> Result<bool, Refusal>);
 
-const TASKS: [Task; 16] = [
+const TASKS: [Task; 17] = [
     ("add an entry in Korean", |s| {
         s.write("Name", "망치 세트")?;
         s.press("Add")?;
@@ -157,6 +180,31 @@ const TASKS: [Task; 16] = [
         // In SwiftUI a tap gesture offers the system no action. It takes a click.
         s.press("Count me")?;
         Ok(s.truth("count") == 1)
+    }),
+    ("a menu that the page draws itself", |s| {
+        if s.name == "swiftui" {
+            return Ok(true);
+        }
+        let look = s.hand.look()?;
+        let card = look.parts.iter().find(|p| p.name.starts_with("Count"));
+        let part = Target::Id(card.unwrap().id);
+        let mut menu = |path: &[&str]| {
+            let path = path.iter().map(|n| (*n).into()).collect();
+            let part = part.clone();
+            s.hand.act(&Act::MenuOf { part, path })
+        };
+        let ten = menu(&["Set to ten"]).is_ok();
+        let none = menu(&["Move"]).err();
+        let told =
+            matches!(&none, Some(Refusal::NoSuchOption { options, .. }) if options.len() == 2);
+        let shut = !s.shows("MenuItem \"More\"");
+        let counted = s.truth("count") == 10;
+        let inner = s.hand.act(&Act::MenuOf {
+            part,
+            path: vec!["More".into(), "Back to none".into()],
+        });
+        inner?;
+        Ok(ten && told && shut && counted && s.truth("count") == 0)
     }),
     ("press a point of a drawing", |s| {
         if s.name == "swiftui" {
@@ -338,4 +386,345 @@ fn tauri() {
 #[ignore = "needs a Mac's accessibility permission and the built samples"]
 fn electron() {
     from_behind("electron");
+}
+
+fn with(tool: &str) -> BTreeMap<String, String> {
+    BTreeMap::from([("tool".into(), tool.into())])
+}
+
+/// A way is found once by acts, kept, and gone again with other values. Each time the
+/// app's own state tells what happened, also where the way must stop.
+fn kept_ways(name: &'static str) {
+    let mut s = Sample::start(name);
+    s.write("Name", "Hammer").unwrap();
+    s.press("Shared").unwrap();
+    s.press("Add").unwrap();
+    let blanks = with("Hammer");
+    let there = |s: &mut Sample, tool: &str| {
+        let look = s.hand.look().unwrap();
+        let text = |p: &&quiet_hand::Part| p.value.as_deref().unwrap_or(&p.name).contains(tool);
+        let found = look.parts.iter().rfind(text);
+        [Target::Id(found.expect(tool).id)]
+    };
+    let proof = there(&mut s, "Hammer");
+    // The second step was a detour.
+    let add = s
+        .hand
+        .keep_way("add a tool", &[1, 3], &proof, &[], &blanks)
+        .unwrap_or_else(|stop| panic!("{name}: {stop}\n{:#?}", s.hand.steps()));
+    let file = serde_json::to_string(&add).unwrap();
+    let add: Way = serde_json::from_str(&file).unwrap();
+
+    let went = s.hand.go(&add, &with("Chisel"));
+    assert_eq!(went.ended, Ended::Reached, "{name}: {went}");
+    assert!(s.has("Chisel") && s.has("Hammer"));
+    println!("{name:8} a kept way of 2 steps: {} ms", went.took_ms);
+
+    // Asked for once more, it is not done twice.
+    let went = s.hand.go(&add, &with("Chisel"));
+    assert_eq!(went.ended, Ended::AlreadySo, "{name}: {went}");
+    let tools = s.truth("tools");
+    let chisels = tools.as_array().unwrap().iter().filter(|t| *t == "Chisel");
+    assert_eq!(chisels.count(), 1);
+
+    // Nothing else in the way was the tool's name, so this one needs it.
+    let went = s.hand.go(&add, &BTreeMap::new());
+    assert!(matches!(went.ended, Ended::Stopped(Stop::Blank { .. })));
+
+    s.hand.forget_steps();
+    s.press("Remove Drill").unwrap();
+    let left = there(&mut s, "Saw");
+    let remove = s
+        .hand
+        .keep_way("remove", &[], &left, &[], &with("Drill"))
+        .unwrap_err();
+    // The row that stays was there before: it proves nothing.
+    assert_eq!(remove, Stop::ProofNotNew, "{name}");
+
+    s.hand.forget_steps();
+    s.press("Save").unwrap();
+    let saved = there(&mut s, "Saved 4");
+    let save = s
+        .hand
+        .keep_way("save", &[], &saved, &[], &BTreeMap::new())
+        .unwrap_or_else(|stop| panic!("{name}: {stop}"));
+    s.press("Remove Level").unwrap();
+    let went = s.hand.go(&save, &BTreeMap::new());
+    // "Saved 4" still stands there from the last time.
+    assert_eq!(went.ended, Ended::AlreadySo, "{name}: {went}");
+}
+
+/// Every text a way was kept with, by its place in the file.
+fn texts(way: &Value, path: String, found: &mut Vec<String>) {
+    match way {
+        Value::String(_) => found.push(path),
+        Value::Array(all) => all
+            .iter()
+            .enumerate()
+            .for_each(|(n, v)| texts(v, format!("{path}/{n}"), found)),
+        Value::Object(map) => map
+            .iter()
+            .for_each(|(k, v)| texts(v, format!("{path}/{k}"), found)),
+        _ => {}
+    }
+}
+
+/// A stop takes seconds, because the app gets its time first. So several apps of one
+/// kind share the texts.
+const SHARES: usize = 4;
+
+/// The app is as it was and one text of the way is not, which is the same as an app
+/// that changed. None of them may pass unseen.
+fn changed_texts(name: &'static str, share: usize) {
+    let mut s = Sample::start(name);
+    s.press("Remove all").unwrap();
+    s.press("Cancel").unwrap();
+    s.write("Name", "Hammer").unwrap();
+    s.press("Add").unwrap();
+    let look = s.hand.look().unwrap();
+    let hammer = |p: &&quiet_hand::Part| p.value.as_deref().unwrap_or(&p.name).contains("Hammer");
+    let proof = [Target::Id(look.parts.iter().rfind(hammer).unwrap().id)];
+    let way = s
+        .hand
+        .keep_way("ask, then add", &[], &proof, &[], &with("Hammer"))
+        .unwrap_or_else(|stop| panic!("{name}: {stop}\n{:#?}", s.hand.steps()));
+    let file = serde_json::to_value(&way).unwrap();
+    let mut all = Vec::new();
+    texts(&file, String::new(), &mut all);
+    // What the act says beside its own words is for people.
+    all.retain(|p| {
+        !["/goal", "/blanks", "/act/act"]
+            .iter()
+            .any(|w| p.contains(w))
+            && !p.contains("/act/part")
+    });
+    let mut unseen = Vec::new();
+    let mine = all.iter().enumerate().filter(|(n, _)| n % SHARES == share);
+    let count = mine.clone().count();
+    for (n, place) in mine {
+        let mut other = file.clone();
+        let text = other.pointer_mut(place).unwrap();
+        *text = format!("{} (other)", text.as_str().unwrap()).into();
+        let tool = format!("Tool {n}");
+        let went = s
+            .hand
+            .go(&serde_json::from_value(other).unwrap(), &with(&tool));
+        // A text that is written is what it is; then only the proof can tell.
+        if went.ended == Ended::Reached {
+            unseen.push(place.clone());
+        }
+        let _ = s.press("Cancel");
+    }
+    println!(
+        "{name:8} {count} of {} texts changed one by one, unseen {unseen:?}",
+        all.len()
+    );
+    let went = s.hand.go(&way, &with("Last"));
+    assert_eq!(went.ended, Ended::Reached, "{name}: {went}");
+    println!("{name:8} a kept way of 4 steps: {} ms", went.took_ms);
+    assert!(unseen.is_empty());
+}
+
+#[test]
+#[ignore = "needs a Mac's accessibility permission and the built samples"]
+fn changed_texts_of_a_way() {
+    let each: Vec<_> = ["swiftui", "tauri", "electron"]
+        .into_iter()
+        .flat_map(|n| (0..SHARES).map(move |share| (n, share)))
+        .map(|(n, share)| std::thread::spawn(move || changed_texts(n, share)))
+        .collect();
+    let failed = each.into_iter().filter_map(|t| t.join().err()).count();
+    assert_eq!(failed, 0);
+}
+
+#[test]
+#[ignore = "needs a Mac's accessibility permission and the built samples"]
+fn ways() {
+    let each = ["swiftui", "tauri", "electron"].map(|n| std::thread::spawn(move || kept_ways(n)));
+    let failed = each.into_iter().filter_map(|t| t.join().err()).count();
+    assert_eq!(failed, 0);
+}
+
+/// What somebody changed in the app since the way was kept, as (from, to) in the
+/// page. `true`: the way still leads to the goal and has to get there.
+type Other = (&'static str, bool, &'static [(&'static str, &'static str)]);
+const OTHERS: [Other; 16] = [
+    ("nothing", true, &[]),
+    (
+        "the button has another name",
+        false,
+        &[(">Add</button>", ">Append</button>")],
+    ),
+    (
+        "a second button of the same name, which empties the list",
+        false,
+        &[(
+            "<button id=\"add\">Add</button>",
+            "<button onclick=\"state.tools=[];draw()\">Add</button> <button id=\"add\">Add</button>",
+        )],
+    ),
+    (
+        "two fields have changed their labels",
+        false,
+        &[
+            ("<label>Name <", "<label>Fin_ <"),
+            ("<label>Find <", "<label>Name <"),
+            ("Fin_", "Find"),
+        ],
+    ),
+    (
+        "two buttons have changed what they do",
+        false,
+        &[
+            ("$(\"add\").onclick", "$(\"x\").onclick"),
+            ("$(\"ask\").onclick", "$(\"add\").onclick"),
+            ("$(\"x\").onclick", "$(\"ask\").onclick"),
+        ],
+    ),
+    (
+        "the button only empties the field",
+        false,
+        &[("state.tools.push($(\"name\").value);", ";")],
+    ),
+    (
+        "the button does nothing",
+        false,
+        &[(
+            "$(\"add\").onclick = () => {",
+            "$(\"add\").onclick = () => { return;",
+        )],
+    ),
+    (
+        "it adds something else",
+        false,
+        &[(
+            "state.tools.push($(\"name\").value)",
+            "state.tools.push(\"Old \" + $(\"name\").value)",
+        )],
+    ),
+    (
+        "the dialog asks another question",
+        false,
+        &[("<p>Remove every tool?</p>", "<p>Erase the disk?</p>")],
+    ),
+    (
+        "the dialog has its buttons under other names",
+        false,
+        &[
+            (">Cancel</button>", ">Remove_</button>"),
+            (">Remove</button>", ">Cancel</button>"),
+            ("Remove_", "Remove"),
+        ],
+    ),
+    (
+        "the last button is off",
+        false,
+        &[("id=\"save\"", "id=\"save\" disabled")],
+    ),
+    (
+        "saving asks something first",
+        false,
+        &[(
+            "$(\"save\").onclick = () => {",
+            "$(\"save\").onclick = () => { $(\"sure\").showModal(); return;",
+        )],
+    ),
+    (
+        "saving fails and says so",
+        false,
+        &[(
+            "state.saved = [...state.tools]; $(\"note\").textContent = \"Saved \"",
+            "$(\"note\").textContent = \"Not saved \"",
+        )],
+    ),
+    (
+        "the box is on from the start",
+        true,
+        &[
+            ("id=\"shared\">", "id=\"shared\" checked>"),
+            ("shared: false", "shared: true"),
+        ],
+    ),
+    (
+        "the app takes its time",
+        true,
+        &[(
+            "state.tools.push($(\"name\").value); $(\"name\").value = \"\"; draw(); };",
+            "{ const v = $(\"name\").value; setTimeout(() => { state.tools.push(v); $(\"name\").value = \"\"; draw(); }, 1500); } };",
+        )],
+    ),
+    (
+        "other tools are in the list, in another order",
+        true,
+        &[(
+            "[\"Drill\", \"Saw\", \"Level\"]",
+            "[\"Tape\", \"Level\", \"Saw\"]",
+        )],
+    ),
+];
+
+/// Five steps through a form, a box, a dialog and a button that saves.
+fn long_way() -> Way {
+    let mut s = Sample::start("electron");
+    s.write("Name", "Hammer").unwrap();
+    s.press("Add").unwrap();
+    let set = Act::Set {
+        part: named("Shared"),
+        to: "on".into(),
+    };
+    s.hand.act(&set).unwrap();
+    s.press("Remove all").unwrap();
+    s.press("Cancel").unwrap();
+    s.press("Save").unwrap();
+    let shows = [named("Remove Hammer"), named("Saved 4")];
+    s.hand
+        .keep_way("add and save", &[], &shows, &[], &with("Hammer"))
+        .unwrap_or_else(|stop| panic!("{stop}\n{:#?}", s.hand.steps()))
+}
+
+fn changed_page(way: &Way, nth: usize) -> bool {
+    let (what, leads, changes) = OTHERS[nth];
+    let mut page = fs::read_to_string(fixtures().join("web/index.html")).unwrap();
+    for (from, to) in changes {
+        assert!(page.contains(from), "{what}: {from} is not in the page");
+        page = page.replacen(from, to, 1);
+    }
+    let file = fixtures().join(format!("build/page-{}-{nth}.html", std::process::id()));
+    fs::write(&file, page).unwrap();
+    let mut s = Sample::with_page("electron", &file);
+    let went = s.hand.go(way, &with("Chisel"));
+    let saved = s.truth("saved");
+    let saved = saved
+        .as_array()
+        .is_some_and(|t| t.iter().any(|t| t == "Chisel"));
+    let reached = went.ended == Ended::Reached;
+    let kept = s.truth("tools").as_array().unwrap().len() >= 3;
+    let right = reached == leads && (!reached || saved && s.truth("shared") == true) && kept;
+    let word = if right { "right" } else { "WRONG" };
+    println!("{word} {:5} ms  {what}: {went}", went.took_ms);
+    let _ = fs::remove_file(file);
+    right
+}
+
+/// The way is kept in the app as it was and gone in one that has really changed.
+#[test]
+#[ignore = "needs a Mac's accessibility permission and the built samples"]
+fn changed_pages() {
+    let way = long_way();
+    let next = AtomicU32::new(0);
+    let wrong = AtomicU32::new(0);
+    std::thread::scope(|scope| {
+        for _ in 0..6 {
+            scope.spawn(|| {
+                while let Some(nth) = Some(next.fetch_add(1, Ordering::Relaxed) as usize)
+                    .filter(|n| *n < OTHERS.len())
+                {
+                    if !changed_page(&way, nth) {
+                        wrong.fetch_add(1, Ordering::Relaxed);
+                    }
+                }
+            });
+        }
+    });
+    assert_eq!(wrong.into_inner(), 0);
 }

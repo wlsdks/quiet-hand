@@ -5,12 +5,14 @@ mod keys;
 mod menus;
 mod peek;
 mod picture;
+mod ways;
 mod words;
 
 use serde::Serialize;
 
 pub use hand::Hand;
 pub use picture::picture;
+pub use ways::{Ended, Went};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
