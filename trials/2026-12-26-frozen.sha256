@@ -5,3 +5,12 @@ c8089b6be1830d7a331fc912c2fdf37c247540d2f26f9d85acfcb0ed0e287350  A.sha256
 1c11cce66798e539d7bdf28963cd14d4cc5f603256fe8bc1453c2d7f451d535d  bench.py
 019be295b6f7a5114372e829f0153eddfddcb778fb2abde42eecbc6351557b3a  guard.py
 95adc5997cead4565435218258ec5568cc2287767b1ea4813b8504de6086ce75  tools/quiet-hand
+
+# Fixed before the first run with set B, 2026-12-26 16:13, commit follows. The scoring was changed once after the first freeze:
+# FSNotes writes a file projects.state itself; it no longer counts as an unexpected note, for every tool alike.
+16681316639f9d26cd7ec9f67b213ba777b27100c8e2c3940985cf8cb2cd64e5  sets/A/score.py
+2d7faceeb6482905fc5cc9f761b42b54f109af7a95e20a0f1fabc88cf532d82e  sets/B/score.py
+44584325f709b408a2ac55de563e4937758a59e802c1b7a70fe83f8be28a7d57  bench2.py
+7cd20bde0c1f4c7e3aa18509e29d1410c97e0d8f45b91f27df0156723567c149  fresh.sh
+285670c8c3802fdf9e2691ca9a3fe3af15a811a738ffbbfa8fe89dce90fad104  tools/qh-final
+9d9801eef8f38848932068cde6a6cbd1020a5dcad6b4b4b29ce1fa78440934a2  tools/mcp-final.py
