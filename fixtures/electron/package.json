@@ -1,1 +1,1 @@
-{ "name": "quiet-hand-electron-sample", "private": true, "main": "main.js", "devDependencies": { "electron": "40.9.3" } }
+{ "name": "quiet-hand-electron-sample", "private": true, "main": "main.js", "devDependencies": { "electron": "45.8.2" } }

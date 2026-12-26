@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds the three sample apps and the watcher the tests need, side by side.
+# Builds the three sample apps and the two watchers the tests need, side by side.
 set -e
 cd "$(dirname "$0")"
 mkdir -p build
@@ -7,6 +7,7 @@ jobs=""
 swiftc -O swiftui/main.swift -o build/swiftui & jobs="$jobs $!"
 (cargo build --quiet --manifest-path tauri/Cargo.toml --target-dir build/cargo && cp build/cargo/debug/quiet-hand-tauri-sample build/tauri) & jobs="$jobs $!"
 swiftc -O watch.swift -o build/watch & jobs="$jobs $!"
+swiftc -O marks.swift -o build/marks & jobs="$jobs $!"
 (
   cd electron
   [ -d node_modules/electron ] || npm install --ignore-scripts --no-audit --no-fund --silent

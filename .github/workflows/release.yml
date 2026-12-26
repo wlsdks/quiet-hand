@@ -1,0 +1,35 @@
+name: Release
+# A tag makes a draft. A person reads it and publishes it.
+on:
+  push: { tags: ["v*"] }
+permissions: { contents: write }
+jobs:
+  draft:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - name: The tag is the version in Cargo.toml and on main
+        run: |
+          test "$GITHUB_REF_NAME" = "v$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+          grep -q "^## ${GITHUB_REF_NAME#v} " CHANGELOG.md
+          git fetch -q --depth=200 origin main
+          git merge-base --is-ancestor "$GITHUB_SHA" FETCH_HEAD
+      - run: cargo test --locked
+      - run: cargo build --release --locked
+      - name: Pack
+        run: |
+          name="quiet-hand-${GITHUB_REF_NAME}-macos-arm64"
+          mkdir "$name"
+          cp target/release/quiet-hand README.md LICENSE THIRD-PARTY.txt CHANGELOG.md "$name"
+          cp "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" "$name/RUST-COPYRIGHT.html"
+          if strings "$name/quiet-hand" | grep -F "$HOME"; then echo "a path of the runner is in it"; exit 1; fi
+          codesign --force --sign - --identifier dev.quiet-hand.cli "$name/quiet-hand"
+          tar -czf "$name.tar.gz" "$name"
+          shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256"
+      - name: Draft
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          awk -v v="${GITHUB_REF_NAME#v}" '/^## /{on=($2==v); next} on' CHANGELOG.md > notes.md
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "$GITHUB_REF_NAME" --notes-file notes.md *.tar.gz *.sha256

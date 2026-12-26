@@ -6,17 +6,34 @@ use std::{path::Path, process::Command};
 use super::peek;
 use crate::Refusal;
 
+/// The window a picture shows, with its size in points.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Pictured {
+    pub window: i32,
+    pub width: f64,
+    pub height: f64,
+}
+
+/// The window that a picture would show now, and that `Act::PressAt` would press.
+pub fn pictured(pid: i32) -> Option<Pictured> {
+    foremost_window(pid).map(|w| Pictured {
+        window: w.number,
+        width: w.frame.w,
+        height: w.frame.h,
+    })
+}
+
 /// Writes the app's foremost window to a PNG file, also while other windows
-/// cover it. Nothing else on the screen gets into it. Hands over the width and
-/// height of the window in points, which `Act::PressAt` counts in.
-pub fn picture(pid: i32, file: &Path) -> Result<(f64, f64), Refusal> {
-    let window = foremost_window(pid).ok_or(Refusal::NoSuchPart)?;
+/// cover it. Nothing else on the screen gets into it. Hands over which
+/// one it is and its size in points, which `Act::PressAt` counts in.
+pub fn picture(pid: i32, file: &Path) -> Result<Pictured, Refusal> {
+    let window = pictured(pid).ok_or(Refusal::NoSuchPart)?;
     let done = Command::new("/usr/sbin/screencapture")
-        .args(["-x", "-o", "-l", &window.number.to_string()])
+        .args(["-x", "-o", "-l", &window.window.to_string()])
         .arg(file)
         .status();
     match done {
-        Ok(status) if status.success() && file.exists() => Ok((window.frame.w, window.frame.h)),
+        Ok(status) if status.success() && file.exists() => Ok(window),
         _ => Err(Refusal::NotAllowed),
     }
 }

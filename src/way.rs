@@ -14,8 +14,6 @@ const MOST_WORDS: usize = 12;
 const MOST_NEW: usize = 14;
 const OPEN: &str = "{{";
 const CLOSE: &str = "}}";
-/// A shorter value stands for a blank only where it is the whole text.
-const SHORTEST_INSIDE: usize = 3;
 
 /// How a part is known again.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -95,6 +93,30 @@ pub struct Proof {
     pub gone: bool,
 }
 
+/// What to keep of what was done.
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct Keep {
+    pub goal: String,
+    /// The step the job began with. What was done before it was something else.
+    #[serde(default)]
+    pub from: Option<usize>,
+    /// Blanks whose value is meant wherever it was typed. Otherwise a value that was
+    /// typed in two steps is refused: "2" can be an amount and a rank.
+    #[serde(default)]
+    pub everywhere: Vec<String>,
+    /// The steps that were needed, in their order. None named means all.
+    #[serde(default)]
+    pub steps: Vec<usize>,
+    /// Parts that prove the goal, as the app shows them now.
+    pub shows: Vec<Target>,
+    /// Texts that are no longer there.
+    #[serde(default)]
+    pub gone: Vec<String>,
+    /// The values that will be others next time, by a name for each.
+    #[serde(default)]
+    pub blanks: BTreeMap<String, String>,
+}
+
 /// Why a way cannot be kept, or was not gone to its end.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "why", rename_all = "snake_case")]
@@ -144,13 +166,22 @@ pub enum Stop {
         step: usize,
         now: Vec<Vec<String>>,
     },
+    /// The first steps are no longer known, so nobody can say that these are all.
+    Forgotten {
+        known: usize,
+    },
+    /// The value of this blank was typed in several steps.
+    TypedTwice {
+        name: String,
+        steps: Vec<usize>,
+    },
+    /// Somebody called it off.
+    Halted {
+        step: usize,
+    },
     /// The app's own focus is elsewhere, so a key would go there.
     AnotherFocus {
         step: usize,
-    },
-    /// More was done than is remembered.
-    TooLong {
-        most: usize,
     },
     NothingChanged {
         step: usize,
@@ -188,6 +219,22 @@ fn word(part: &Part) -> Option<&str> {
         _ => Some(part.name.as_str()),
     };
     text.map(str::trim).filter(|t| !t.is_empty())
+}
+
+/// What an act puts into the app.
+fn typed(act: &Act) -> Option<&str> {
+    match act {
+        Act::Write { text, .. } | Act::Append { text, .. } | Act::Set { to: text, .. } => {
+            Some(text)
+        }
+        Act::Choose { option, .. } => Some(option),
+        _ => None,
+    }
+}
+
+pub(crate) fn texts_of(parts: &[Part]) -> Vec<String> {
+    let texts = parts.iter().filter_map(word);
+    texts.take(MOST_WORDS).map(Into::into).collect()
 }
 
 fn words(look: &Look, from: usize, to: usize) -> Vec<String> {
@@ -368,6 +415,7 @@ pub(crate) fn reads(look: &Look, texts: &[String]) -> bool {
 
 /// The one part a proof names: by its number, its name, or what it reads.
 pub(crate) fn meant<'a>(look: &'a Look, target: &Target) -> Option<&'a Part> {
+    let target = &target.settled(look).ok()?;
     let mut found = look.parts.iter().filter(|p| match target {
         Target::Id(id) => p.id == *id,
         Target::Named { name, role } => {
@@ -420,25 +468,31 @@ impl Done {
     }
 }
 
-/// Makes a way of the steps to keep, all if none are named.
+/// Makes a way of the steps to keep, all if none are named. The first one still known
+/// comes after `earlier` others that do not count.
 pub(crate) fn keep(
     app: String,
-    goal: &str,
-    done: &[Done],
-    steps: &[usize],
+    keep: &Keep,
+    done: &[&Done],
+    earlier: usize,
     proof: Vec<Proof>,
-    blanks: &BTreeMap<String, String>,
 ) -> Result<Way, Stop> {
     // That something is gone is also true on any other page.
     if proof.iter().all(|p| p.gone) {
         return Err(Stop::NoProof);
     }
-    let all: Vec<usize> = (1..=done.len()).collect();
+    let all: Vec<usize> = (1..=done.len()).map(|n| n + earlier).collect();
     let mut kept = Vec::new();
-    let mut from = 0;
-    for &step in if steps.is_empty() { &all } else { steps } {
-        let one = step.checked_sub(1).and_then(|at| done.get(at));
-        let one = one.ok_or(Stop::NoSuchStep { step })?;
+    let mut next = 0;
+    for &step in if keep.steps.is_empty() {
+        &all
+    } else {
+        &keep.steps
+    } {
+        let at = step.checked_sub(earlier + 1);
+        let (at, one) = at
+            .and_then(|at| Some((at, done.get(at)?)))
+            .ok_or(Stop::NoSuchStep { step })?;
         if matches!(one.step.act, Act::PressAt { .. }) {
             return Err(Stop::OnlyAPoint { step });
         }
@@ -452,13 +506,13 @@ pub(crate) fn keep(
             return Err(Stop::ProofNotNew);
         }
         // What the app showed when this step would come next.
-        let then = done.get(from).filter(|_| from + 1 < step);
+        let then = done.get(next).filter(|_| next < at);
         if let (Some(then), Some(mark)) = (then, &one.step.part)
             && marked(&then.before, mark).is_empty()
         {
             return Err(Stop::LeftOut { step });
         }
-        from = step;
+        next = at + 1;
         kept.push(one.step.clone());
     }
     if kept.is_empty() {
@@ -467,17 +521,31 @@ pub(crate) fn keep(
     let way = Way {
         version: 1,
         app,
-        goal: goal.into(),
+        goal: keep.goal.clone(),
         blanks: Vec::new(),
         steps: kept,
         proof,
     };
-    way.with_blanks(blanks)
+    way.with_blanks(&keep.blanks, &keep.everywhere)
 }
 
 impl Way {
     /// Puts a named blank wherever one of the values stands.
-    fn with_blanks(self, blanks: &BTreeMap<String, String>) -> Result<Self, Stop> {
+    fn with_blanks(
+        self,
+        blanks: &BTreeMap<String, String>,
+        everywhere: &[String],
+    ) -> Result<Self, Stop> {
+        for (name, value) in blanks.iter().filter(|(n, _)| !everywhere.contains(n)) {
+            let holds = |t: &str| t == value || put_inside(t, value, OPEN) != t;
+            let steps = self.steps.iter().enumerate();
+            let typed = steps.filter(|(_, s)| typed(&s.act).is_some_and(holds));
+            let steps: Vec<usize> = typed.map(|(n, _)| n + 1).collect();
+            if steps.len() > 1 {
+                let name = name.clone();
+                return Err(Stop::TypedTwice { name, steps });
+            }
+        }
         let mut way = serde_json::to_value((&self.steps, &self.proof)).map_err(unreadable)?;
         if texts(&way).any(|t| t.contains(OPEN) || t.contains(CLOSE)) {
             return Err(Stop::Unreadable);
@@ -491,10 +559,8 @@ impl Way {
             change_texts(&mut way, &mut |text| {
                 let new = if text == value {
                     blank.clone()
-                } else if value.chars().count() >= SHORTEST_INSIDE {
-                    outside_blanks(text, |t| t.replace(value.as_str(), &blank))
                 } else {
-                    return;
+                    outside_blanks(text, |t| put_inside(t, value, &blank))
                 };
                 found |= new != *text;
                 *text = new;
@@ -549,6 +615,38 @@ fn fill(text: &str, with: &BTreeMap<String, String>) -> String {
         rest = behind;
     }
     out + rest
+}
+
+/// Puts the blank where the value stands as a word. "art" is no part of "Start", and a
+/// short number stands in "2 of 3" by chance.
+fn put_inside(text: &str, value: &str, blank: &str) -> String {
+    // Korean, Chinese and Japanese words have no space behind them, and two letters
+    // are a word: "톱날을". One letter alone has to stand by itself.
+    let dense = |c: char| c >= '\u{1100}';
+    let long = value.chars().filter(|c| dense(*c)).count() > 1 || value.chars().count() > 2;
+    if !long && !value.chars().any(char::is_alphabetic) {
+        return text.into();
+    }
+    let joined = |inner: Option<char>, outer: Option<char>| {
+        let (Some(inner), Some(outer)) = (inner, outer) else {
+            return false;
+        };
+        let letters = inner.is_alphanumeric() && outer.is_alphanumeric();
+        letters && !(long && (dense(inner) || dense(outer)))
+    };
+    let mut out = String::new();
+    let mut from = 0;
+    for (at, _) in text.match_indices(value) {
+        let end = at + value.len();
+        let before = joined(value.chars().next(), text[..at].chars().next_back());
+        let behind = joined(value.chars().next_back(), text[end..].chars().next());
+        if !before && !behind {
+            out.push_str(&text[from..at]);
+            out.push_str(blank);
+            from = end;
+        }
+    }
+    out + &text[from..]
 }
 
 /// Changes a text but for the blanks that stand in it already.
@@ -631,7 +729,10 @@ impl std::fmt::Display for Stop {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let called = |m: &Mark| {
             let name = m.text.as_ref().unwrap_or(&m.name);
-            format!("{} {name:?} (beside it: {:?})", m.role, m.words)
+            match &m.words[..] {
+                [] => format!("{} {name:?}", m.role),
+                words => format!("{} {name:?} (beside it: {words:?})", m.role),
+            }
         };
         match self {
             Self::NoSuchStep { step } => write!(f, "there is no step {step}"),
@@ -674,13 +775,18 @@ impl std::fmt::Display for Stop {
             Self::AnotherSelection { step, now } => {
                 write!(f, "step {step}: something else is selected: {now:?}")
             }
+            Self::Forgotten { known } => write!(
+                f,
+                "the steps before {known} are no longer known; name the ones that were needed"
+            ),
+            Self::TypedTwice { name, steps } => write!(
+                f,
+                "the value of {name:?} was typed in the kept steps {steps:?}; if it is meant in all of them, name the blank in everywhere, otherwise do it with values that differ"
+            ),
+            Self::Halted { step } => write!(f, "called off before step {step}"),
             Self::AnotherFocus { step } => {
                 write!(f, "step {step}: the key would go to another part than before")
             }
-            Self::TooLong { most } => write!(
-                f,
-                "more than {most} acts were done; forget the steps and go the way once more"
-            ),
             Self::NothingChanged { step } => write!(f, "step {step}: nothing changed this time"),
             Self::NotAsAsked { step } => write!(f, "step {step}: it is not as asked"),
             Self::Unexpected { step, now } => {
@@ -761,7 +867,11 @@ mod tests {
             gone: false,
         };
         let of = blanks(&[("tool", tool)]);
-        keep("app".into(), "delete", &[done], &[], vec![gone, there], &of).unwrap()
+        let keep_all = Keep {
+            blanks: of,
+            ..Keep::default()
+        };
+        keep("app".into(), &keep_all, &[&done], 0, vec![gone, there]).unwrap()
     }
 
     #[test]
@@ -811,7 +921,7 @@ mod tests {
 
     #[test]
     fn a_way_without_a_proof_or_with_a_point_is_not_kept() {
-        let none = keep(String::new(), "", &[], &[], vec![], &blanks(&[]));
+        let none = keep(String::new(), &Keep::default(), &[], 0, vec![]);
         assert_eq!(none, Err(Stop::NoProof));
         let look_before = Look::default();
         let mut point = Done {
@@ -826,7 +936,7 @@ mod tests {
             twice: false,
         };
         let proof = way("Saw").proof;
-        let kept = keep(String::new(), "", &[point], &[], proof, &blanks(&[]));
+        let kept = keep(String::new(), &Keep::default(), &[&point], 0, proof);
         assert_eq!(kept, Err(Stop::OnlyAPoint { step: 1 }));
     }
 
@@ -844,7 +954,7 @@ mod tests {
             sure: true,
             before: look_before,
         };
-        let kept = keep(String::new(), "", &[done], &[], vec![window], &blanks(&[]));
+        let kept = keep(String::new(), &Keep::default(), &[&done], 0, vec![window]);
         assert_eq!(kept, Err(Stop::ProofNotNew));
     }
 
@@ -913,9 +1023,19 @@ mod tests {
                 gone: false,
             }]
         };
-        let keep = |steps: &[usize]| keep(String::new(), "", &done, steps, proof(), &blanks(&[]));
-        assert_eq!(keep(&[2]), Err(Stop::LeftOut { step: 2 }));
-        assert_eq!(keep(&[1, 2]).unwrap().steps.len(), 2);
+        let keep = |first: usize, steps: &[usize]| {
+            let some = Keep {
+                steps: steps.into(),
+                ..Keep::default()
+            };
+            let done: Vec<&Done> = done[first..].iter().collect();
+            keep(String::new(), &some, &done, first, proof())
+        };
+        assert_eq!(keep(0, &[2]), Err(Stop::LeftOut { step: 2 }));
+        assert_eq!(keep(0, &[1, 2]).unwrap().steps.len(), 2);
+        // Unless the job began there and the step before was something else.
+        assert_eq!(keep(1, &[2]).unwrap().steps.len(), 1);
+        assert_eq!(keep(1, &[1]), Err(Stop::NoSuchStep { step: 1 }));
     }
 
     #[test]
@@ -923,5 +1043,58 @@ mod tests {
         let way = way("Saw");
         let file = serde_json::to_string(&way).unwrap();
         assert_eq!(serde_json::from_str::<Way>(&file).unwrap(), way);
+    }
+
+    #[test]
+    fn a_short_value_is_found_as_a_word() {
+        let put = |text, value| put_inside(text, value, "_");
+        assert_eq!(put("Remove 톱날", "톱날"), "Remove _");
+        assert_eq!(put("톱날을 지울까요?", "톱날"), "_을 지울까요?");
+        assert_eq!(put("Remove PC, not PCs", "PC"), "Remove _, not PCs");
+        assert_eq!(put("a cat", "a"), "_ cat");
+        assert_eq!(put("톱 하나, 톱니", "톱"), "_ 하나, 톱니");
+        assert_eq!(put("2 of 3", "2"), "2 of 3");
+        assert_eq!(put("Hammers, Hammer", "Hammer"), "Hammers, _");
+        assert_eq!(put("Start", "art"), "Start");
+        assert_eq!(put("PC방 PC", "PC"), "PC방 _");
+    }
+
+    #[test]
+    fn a_value_typed_twice_is_not_taken_for_one_blank() {
+        let set = |part: &str, to: &str| Step {
+            act: Act::Set {
+                part: Target::Named {
+                    name: part.into(),
+                    role: None,
+                },
+                to: to.into(),
+            },
+            part: None,
+            selected: None,
+            selects: false,
+            changes: true,
+            as_asked: true,
+            opens: vec![],
+        };
+        let way = |other: &str| Way {
+            version: 1,
+            app: String::new(),
+            goal: String::new(),
+            blanks: vec![],
+            steps: vec![set("Amount", "20"), set("Rank", other)],
+            proof: vec![],
+        };
+        let of = blanks(&[("amount", "20")]);
+        let steps = vec![1, 2];
+        let name = "amount".to_owned();
+        assert_eq!(
+            way("20").with_blanks(&of, &[]),
+            Err(Stop::TypedTwice {
+                name: name.clone(),
+                steps
+            })
+        );
+        assert!(way("20").with_blanks(&of, &[name]).is_ok());
+        assert!(way("3").with_blanks(&of, &[]).is_ok());
     }
 }

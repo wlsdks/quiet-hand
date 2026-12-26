@@ -1,20 +1,56 @@
 [package]
 name = "quiet-hand"
-version = "0.1.0"
+version = "0.0.1"
 edition = "2024"
-rust-version = "1.89"
+rust-version = "1.101"
 description = "Look at and press a Mac app from behind, without taking the person's mouse, keyboard or front window"
 license = "MIT"
 repository = "https://github.com/wlsdks/quiet-hand"
 publish = false
+
+[[bin]]
+name = "quiet-hand"
+required-features = ["hand"]
+
+[features]
+default = ["hand"]
+# What reaches an app. Without it only the types and rules are left, for the part of a
+# program that decides and never presses.
+hand = [
+    "dep:libc",
+    "dep:objc2",
+    "dep:objc2-app-kit",
+    "dep:objc2-application-services",
+    "dep:objc2-core-foundation",
+    "dep:objc2-core-graphics",
+    "dep:objc2-foundation",
+    "dep:objc2-quartz-core",
+]
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
 [target.'cfg(target_os = "macos")'.dependencies]
-objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSEvent", "NSGraphicsContext", "NSRunningApplication", "libc", "objc2-core-graphics"] }
-objc2-application-services = { version = "0.3.2", default-features = false, features = ["std", "HIServices", "AXUIElement", "AXError", "AXAttributeConstants", "AXValue", "AXValueConstants", "libc"] }
-objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFArray", "CFBase", "CFDictionary", "CFNumber", "CFString", "CFURL", "CFAttributedString", "CFCGTypes"] }
-objc2-core-graphics = { version = "0.3.2", default-features = false, features = ["std", "CGEvent", "CGEventSource", "CGEventTypes", "CGDirectDisplay", "CGError", "CGRemoteOperation", "CGWindow", "libc"] }
-objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSGeometry", "NSProcessInfo", "NSDate", "NSString"] }
+libc = { version = "0.2", optional = true }
+objc2 = { version = "0.6.5", optional = true }
+objc2-app-kit = { version = "0.3.2", optional = true, default-features = false, features = ["std", "NSAccessibility", "NSApplication", "NSColor", "NSEvent", "NSGraphics", "NSGraphicsContext", "NSResponder", "NSRunningApplication", "NSScreen", "NSView", "NSWindow", "NSWorkspace", "objc2-core-foundation", "libc", "objc2-core-graphics", "objc2-quartz-core"] }
+objc2-application-services = { version = "0.3.2", optional = true, default-features = false, features = ["std", "HIServices", "AXUIElement", "AXError", "AXAttributeConstants", "AXValue", "AXValueConstants", "libc"] }
+objc2-core-foundation = { version = "0.3.2", optional = true, default-features = false, features = ["std", "CFArray", "CFBase", "CFDictionary", "CFNumber", "CFString", "CFURL", "CFAttributedString", "CFCGTypes"] }
+objc2-core-graphics = { version = "0.3.2", optional = true, default-features = false, features = ["std", "CGEvent", "CGEventSource", "CGEventTypes", "CGDirectDisplay", "CGError", "CGRemoteOperation", "CGWindow", "libc"] }
+objc2-foundation = { version = "0.3.2", optional = true, default-features = false, features = ["std", "NSArray", "NSBundle", "NSDate", "NSGeometry", "NSProcessInfo", "NSRunLoop", "NSString", "NSURL", "NSValue"] }
+objc2-quartz-core = { version = "0.3.2", optional = true, default-features = false, features = ["std", "CABase", "CALayer", "CAShapeLayer", "CAGradientLayer", "CAAnimation", "CATransaction", "CAMediaTiming", "CAMediaTimingFunction", "CAFrameRateRange", "objc2-core-foundation", "objc2-core-graphics"] }
+
+[lints.rust]
+raw_borrows_via_references = "warn"
+unused_qualifications = "warn"
+
+[lints.cargo]
+unused_dependencies = "warn"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+# No path of the computer it was built on stays in the program.
+trim-paths = "object"

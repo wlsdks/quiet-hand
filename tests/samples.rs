@@ -1,7 +1,7 @@
 //! Ordinary tasks on three sample apps that stay behind. What happened is read
 //! from the app's own state file, never from the hand's answer.
 //! `fixtures/build.sh && cargo test --release --test samples -- --ignored --nocapture`
-#![cfg(target_os = "macos")]
+#![cfg(all(target_os = "macos", feature = "hand"))]
 
 use std::{
     collections::BTreeMap,
@@ -14,7 +14,7 @@ use std::{
 };
 
 use quiet_hand::{
-    Act, Asked, Ended, Hand, Key, Outcome, Refusal, Report, Stop, Target, Way, as_text,
+    Act, Asked, Ended, Hand, Keep, Key, Outcome, Refusal, Report, Stop, Target, Way, as_text,
 };
 use serde_json::Value;
 
@@ -388,6 +388,16 @@ fn electron() {
     from_behind("electron");
 }
 
+fn keep(goal: &str, steps: &[usize], shows: &[Target], blanks: &BTreeMap<String, String>) -> Keep {
+    Keep {
+        goal: goal.into(),
+        steps: steps.into(),
+        shows: shows.into(),
+        blanks: blanks.clone(),
+        ..Keep::default()
+    }
+}
+
 fn with(tool: &str) -> BTreeMap<String, String> {
     BTreeMap::from([("tool".into(), tool.into())])
 }
@@ -410,7 +420,7 @@ fn kept_ways(name: &'static str) {
     // The second step was a detour.
     let add = s
         .hand
-        .keep_way("add a tool", &[1, 3], &proof, &[], &blanks)
+        .keep_way(&keep("add a tool", &[1, 3], &proof, &blanks))
         .unwrap_or_else(|stop| panic!("{name}: {stop}\n{:#?}", s.hand.steps()));
     let file = serde_json::to_string(&add).unwrap();
     let add: Way = serde_json::from_str(&file).unwrap();
@@ -436,7 +446,7 @@ fn kept_ways(name: &'static str) {
     let left = there(&mut s, "Saw");
     let remove = s
         .hand
-        .keep_way("remove", &[], &left, &[], &with("Drill"))
+        .keep_way(&keep("remove", &[], &left, &with("Drill")))
         .unwrap_err();
     // The row that stays was there before: it proves nothing.
     assert_eq!(remove, Stop::ProofNotNew, "{name}");
@@ -446,7 +456,7 @@ fn kept_ways(name: &'static str) {
     let saved = there(&mut s, "Saved 4");
     let save = s
         .hand
-        .keep_way("save", &[], &saved, &[], &BTreeMap::new())
+        .keep_way(&keep("save", &[], &saved, &BTreeMap::new()))
         .unwrap_or_else(|stop| panic!("{name}: {stop}"));
     s.press("Remove Level").unwrap();
     let went = s.hand.go(&save, &BTreeMap::new());
@@ -486,7 +496,7 @@ fn changed_texts(name: &'static str, share: usize) {
     let proof = [Target::Id(look.parts.iter().rfind(hammer).unwrap().id)];
     let way = s
         .hand
-        .keep_way("ask, then add", &[], &proof, &[], &with("Hammer"))
+        .keep_way(&keep("ask, then add", &[], &proof, &with("Hammer")))
         .unwrap_or_else(|stop| panic!("{name}: {stop}\n{:#?}", s.hand.steps()));
     let file = serde_json::to_value(&way).unwrap();
     let mut all = Vec::new();
@@ -678,7 +688,7 @@ fn long_way() -> Way {
     s.press("Save").unwrap();
     let shows = [named("Remove Hammer"), named("Saved 4")];
     s.hand
-        .keep_way("add and save", &[], &shows, &[], &with("Hammer"))
+        .keep_way(&keep("add and save", &[], &shows, &with("Hammer")))
         .unwrap_or_else(|stop| panic!("{stop}\n{:#?}", s.hand.steps()))
 }
 

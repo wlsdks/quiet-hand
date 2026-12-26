@@ -10,6 +10,7 @@ use objc2_core_graphics::{
 use crate::{Key, Refusal};
 
 const HANDS_OFF_FOR: f64 = 1.0;
+const JUST_NOW: f64 = 1.0;
 const HELD_FOR: Duration = Duration::from_millis(15);
 /// One event holds 20 units at the most; a letter can take two.
 const LETTERS_A_KEY: usize = 10;
@@ -40,29 +41,23 @@ pub fn press(pid: i32, key: Key) -> Result<(), Refusal> {
 /// Types a text as keys, for a field that takes no text in any other way. A key
 /// carries letters of its own, so the layout of the keyboard does not matter.
 pub fn type_text(pid: i32, text: &str) -> Result<(), Refusal> {
-    for (n, line) in text.split('\n').enumerate() {
-        if n > 0 {
-            press(pid, Key::Enter)?;
-        }
-        let letters: Vec<char> = line.chars().collect();
-        for some in letters.chunks(LETTERS_A_KEY) {
-            let units: Vec<u16> = some.iter().collect::<String>().encode_utf16().collect();
-            for down in [true, false] {
-                let event =
-                    CGEvent::new_keyboard_event(None, 0, down).ok_or(Refusal::NotAllowed)?;
-                CGEvent::set_flags(Some(&event), CGEventFlags(0));
-                // The letters live as long as the call, which copies them.
-                unsafe {
-                    CGEvent::keyboard_set_unicode_string(
-                        Some(&event),
-                        units.len() as _,
-                        units.as_ptr(),
-                    );
-                }
-                CGEvent::post_to_pid(pid, Some(&event));
+    let letters: Vec<char> = text.chars().collect();
+    for some in letters.chunks(LETTERS_A_KEY) {
+        let units: Vec<u16> = some.iter().collect::<String>().encode_utf16().collect();
+        for down in [true, false] {
+            let event = CGEvent::new_keyboard_event(None, 0, down).ok_or(Refusal::NotAllowed)?;
+            CGEvent::set_flags(Some(&event), CGEventFlags(0));
+            // The letters live as long as the call, which copies them.
+            unsafe {
+                CGEvent::keyboard_set_unicode_string(
+                    Some(&event),
+                    units.len() as _,
+                    units.as_ptr(),
+                );
             }
-            sleep(BETWEEN_KEYS);
+            CGEvent::post_to_pid(pid, Some(&event));
         }
+        sleep(BETWEEN_KEYS);
     }
     Ok(())
 }
@@ -73,4 +68,12 @@ pub fn hands_are_off() -> bool {
     let any = CGEventType(u32::MAX);
     CGEventSource::seconds_since_last_event_type(CGEventSourceStateID::HIDSystemState, any)
         > HANDS_OFF_FOR
+}
+
+/// The person pressed the mouse a moment ago. A click handed to one app is none of theirs.
+pub fn clicked_just_now() -> bool {
+    CGEventSource::seconds_since_last_event_type(
+        CGEventSourceStateID::HIDSystemState,
+        CGEventType::LeftMouseDown,
+    ) < JUST_NOW
 }

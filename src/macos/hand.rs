@@ -1,5 +1,10 @@
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, VecDeque},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicU32, Ordering},
+        mpsc::SyncSender,
+    },
     thread::sleep,
     time::{Duration, Instant},
 };
@@ -9,13 +14,16 @@ use objc2_application_services::AXError;
 use super::{
     awake::{self, Awake},
     ax::{self, Element, Names},
-    keys, peek,
+    keys,
+    marks::{self, Doing},
+    peek,
     picture::foremost_window,
     words,
 };
 use crate::{
-    Act, Asked, Key, Look, Outcome, Part, Refusal, Report, Target, difference, model::is_a_switch,
-    way::Done,
+    Act, Asked, Key, Look, Outcome, Part, Refusal, Report, Target, difference,
+    model::is_a_switch,
+    way::{self, Done},
 };
 
 const MOST_PARTS: usize = 5_000;
@@ -35,6 +43,8 @@ const SETTLED_FOR: Duration = Duration::from_millis(100);
 const LONGEST_START: Duration = Duration::from_secs(4);
 /// A page that comes into sight draws what it has missed.
 const PAGE_CATCHES_UP: Duration = Duration::from_millis(300);
+/// How late an app still brings itself forward because of an act.
+const COMES_FORWARD_WITHIN: Duration = Duration::from_secs(1);
 const LONGEST_BARE: Duration = Duration::from_secs(2);
 pub(super) const BETWEEN_LOOKS: Duration = Duration::from_millis(25);
 
@@ -71,6 +81,10 @@ const MOST_NAMELESS: usize = 40;
 /// How far behind its label a control may stand.
 const MOST_PARTS_TO_CONTROL: usize = 6;
 
+/// The highest number a part has got in this program. A new hand counts on from there: after
+/// the app was opened anew, a number of before then means no part instead of another one.
+static HIGHEST: AtomicU32 = AtomicU32::new(0);
+
 /// What a part shall be once the act is over.
 struct Aim {
     part: Part,
@@ -86,6 +100,7 @@ pub struct Hand {
     asked: Names,
     numbers: HashMap<Element, u32>,
     next: u32,
+    first: u32,
     /// The parts of the last look, by number.
     pub(super) parts: HashMap<u32, Element>,
     /// The app draws with Chromium and may still be getting ready.
@@ -108,6 +123,8 @@ pub struct Hand {
     mute: HashMap<u32, Option<String>>,
     /// Whose front it was when the act began.
     pub(super) persons_app: Option<Element>,
+    /// When the last act was over; `None` while one is under way.
+    acted: Option<Instant>,
     pub(super) came_forward: bool,
     pub(super) borrowing: bool,
     /// The app takes itself for the active one, but is not in front.
@@ -117,12 +134,20 @@ pub struct Hand {
     /// its text the moment the page stops being it.
     pub(super) staying: Option<Awake>,
     /// The act before opened a menu of the system.
-    menu_was_open: bool,
+    pub(super) menu_was_open: bool,
     shows_a_page: bool,
     /// What was done so far, for a way to keep.
-    pub(super) done: Vec<Done>,
-    /// Not while a kept way is gone.
-    pub(super) noting: bool,
+    pub(super) done: VecDeque<Done>,
+    pub(super) forgotten: usize,
+    /// What the app showed when the last act was over.
+    after: Option<Look>,
+    /// Refuse an act if something has come up since the one before. For acts in a row
+    /// that were thought out together: a dialog can be late.
+    pub wary: bool,
+    /// Is told what the hand is about to do, for a picture of it.
+    pub marks: Option<SyncSender<Doing>>,
+    /// Set it from another thread, and neither an act nor the next step of a way starts.
+    pub halt: Arc<AtomicBool>,
     /// Refuse to act while the person has the app in front.
     pub leave_front_app_alone: bool,
     /// Some apps switch their commands off unless they are in front. With this
@@ -163,12 +188,14 @@ impl Hand {
             Err(AXError::InvalidUIElement | AXError::Failure) => return Err(Refusal::AppGone),
             Err(error) => return Err(ax::refusal(error)),
         }
+        let first = HIGHEST.load(Ordering::Relaxed) + 1;
         Ok(Self {
             app,
             pid,
             asked: Names::new(&ASKED),
             numbers: HashMap::new(),
-            next: 1,
+            next: first,
+            first,
             parts: HashMap::new(),
             starting,
             needs_sight: starting,
@@ -180,14 +207,19 @@ impl Hand {
             doubted: HashSet::new(),
             mute: HashMap::new(),
             persons_app: None,
+            acted: None,
             came_forward: false,
             borrowing: false,
             awake: false,
             staying: None,
             menu_was_open: false,
             shows_a_page: false,
-            done: Vec::new(),
-            noting: true,
+            done: VecDeque::new(),
+            forgotten: 0,
+            after: None,
+            wary: false,
+            marks: None,
+            halt: Arc::default(),
             leave_front_app_alone: true,
             may_borrow_the_front: false,
             may_move_the_window: true,
@@ -261,7 +293,41 @@ impl Hand {
         }
     }
 
+    /// Tells the picture where the hand goes. Nobody waits for it.
+    fn mark(&self, part: Option<&Element>) {
+        if self.marks.is_some() {
+            let frame = part.and_then(|part| ax::frame(part));
+            self.mark_at(frame.map(|(x, y, w, h)| (x + w / 2.0, y + h / 2.0)));
+        }
+    }
+
+    fn mark_at(&self, at: Option<(f64, f64)>) {
+        let pid = self.pid;
+        marks::tell(self.marks.as_ref(), Doing { pid, at });
+    }
+
+    /// What the app showed when the last act was over, if it answered.
+    pub fn shown(&self) -> Option<&Look> {
+        self.after.as_ref()
+    }
+
+    /// To be called when no act follows for a while: windows go back to their place, and
+    /// the app learns that it is not the active one.
+    pub fn rest(&mut self) {
+        self.staying = None;
+        peek::back(&mut self.moved);
+    }
+
+    /// For an app that came forward by itself. If the person clicked on it, or it comes when
+    /// no act is behind it any more, the front is theirs to give.
     pub(super) fn give_the_front_back(&mut self) {
+        if self
+            .acted
+            .is_some_and(|at| at.elapsed() > COMES_FORWARD_WITHIN)
+            || keys::clicked_just_now() && peek::is_under_the_pointer(self.pid)
+        {
+            self.persons_app = None;
+        }
         if let Some(theirs) = &self.persons_app
             && self.in_front()
         {
@@ -313,6 +379,7 @@ impl Hand {
             look.parts.push(part);
         }
         self.numbers = numbers;
+        HIGHEST.fetch_max(self.next - 1, Ordering::Relaxed);
         self.doubt(&mut look, first_new);
         look.covered = self.covered;
         look.took_ms = started.elapsed().as_millis() as u64;
@@ -327,7 +394,7 @@ impl Hand {
             if part.focused {
                 let known = self.open_switches.contains(&part.id)
                     || !part.name.is_empty() && self.open_names.contains(&part.name);
-                let came_alone = first_new > 1 && new(part) && new_ones == 1;
+                let came_alone = first_new > self.first && new(part) && new_ones == 1;
                 if !known && (part.name.is_empty() || came_alone) {
                     self.doubted.insert(part.id);
                 }
@@ -381,34 +448,48 @@ impl Hand {
 
     /// Does one act and tells what the app shows differently afterwards.
     pub fn act(&mut self, act: &Act) -> Result<Report, Refusal> {
+        self.acted = None;
+        let report = self.act_now(act);
+        self.acted = Some(Instant::now());
+        report
+    }
+
+    fn act_now(&mut self, act: &Act) -> Result<Report, Refusal> {
         let started = Instant::now();
         self.persons_app = ax::in_front_beside(self.pid);
-        // Left in front by nobody's hand, an app may be worked there.
-        let nobody_uses_it = || self.may_borrow_the_front && keys::hands_are_off();
-        if self.leave_front_app_alone && self.in_front() && !nobody_uses_it() {
-            return Err(Refusal::InFront);
-        }
+        self.may_go_on()?;
         // Some apps bring themselves forward when they open a dialog. Nobody
         // can keep them from it, but the person gets the front back at once.
         self.came_forward = false;
         let before = self.look()?;
+        let focus = before.parts.iter().rfind(|p| p.focused).map(|p| p.id);
+        if let Some(after) = self.after.take().filter(|_| self.wary) {
+            let since = difference(&after, &before);
+            if since.takes_over(focus) {
+                let new = way::texts_of(&since.new);
+                return Err(Refusal::CameUp { new });
+            }
+        }
         self.shows_a_page = before.parts.iter().any(|p| p.role == "WebArea");
         if (self.needs_sight || self.shows_a_page) && !self.in_front() {
             match &mut self.staying {
-                Some(awake) => awake.again(self.menu_was_open),
-                none => *none = Awake::new(self.pid),
+                Some(awake) => awake.again(self.menu_was_open, self.persons_app.as_ref()),
+                none => *none = Awake::new(self.pid, self.persons_app.as_ref()),
             }
         }
         self.menu_was_open = matches!(
             act,
             Act::Choose { .. } | Act::Menu { .. } | Act::MenuOf { .. }
         );
+        // Looking can take seconds.
+        self.may_go_on()?;
         let mut aim = None;
         let mut blind = false;
         let mut meant = None;
         match act {
             Act::Press { part } => {
                 let (part, element) = self.find(&before, part, can_be_pressed)?;
+                self.mark(Some(&element));
                 meant = Some(part.id);
                 blind = part.doubtful;
                 self.press(&part, &element)?;
@@ -417,27 +498,32 @@ impl Hand {
                 let window = foremost_window(self.pid);
                 let window = window.ok_or(Refusal::NoSuchPart)?;
                 let at = (window.frame.x + x, window.frame.y + y);
+                self.mark_at(Some(at));
                 self.click(at, if *twice { 2 } else { 1 })?;
             }
             Act::Write { part, text } => {
                 let (part, element) = self.find(&before, part, words::takes_text)?;
+                self.mark(Some(&element));
                 meant = Some(part.id);
                 self.write(&part, &element, text)?;
                 aim = Some(Aim::whole(part, text));
             }
             Act::Set { part, to } => {
                 let (part, element) = self.find_control(&before, part, to)?;
+                self.mark(Some(&element));
                 meant = Some(part.id);
                 self.set(&before, &part, &element, to)?;
                 aim = Some(Aim::whole(part, to));
             }
             Act::Mark { part, text } => {
                 let (part, element) = self.find(&before, part, words::takes_text)?;
+                self.mark(Some(&element));
                 meant = Some(part.id);
                 words::mark(&part, &element, text)?;
             }
             Act::Append { part, text } => {
                 let (part, element) = self.find(&before, part, words::takes_text)?;
+                self.mark(Some(&element));
                 meant = Some(part.id);
                 words::append(&part, &element, text)?;
                 aim = Some(Aim {
@@ -447,15 +533,18 @@ impl Hand {
             }
             Act::MenuOf { part, path } => {
                 let (part, element) = self.find(&before, part, |_| true)?;
+                self.mark(Some(&element));
                 meant = Some(part.id);
                 self.menu_of(&before, &element, path)?;
             }
             Act::Offer { part, name } => {
                 let (part, element) = self.find(&before, part, |p| p.offers.contains(name))?;
+                self.mark(Some(&element));
                 meant = Some(part.id);
                 self.offer(&element, name)?;
             }
             Act::Key { key } => {
+                self.mark(None);
                 blind = matches!(key, Key::Space | Key::Enter)
                     && before.parts.iter().any(|p| p.focused && p.doubtful);
                 meant = before.parts.iter().rfind(|p| p.focused).map(|p| p.id);
@@ -463,12 +552,16 @@ impl Hand {
             }
             Act::Choose { part, option } => {
                 let (part, element) = self.find(&before, part, |p| p.pressable)?;
+                self.mark(Some(&element));
                 meant = Some(part.id);
                 self.choose(&before, &part, &element, option)?;
                 // A menu of commands shows no choice of its own.
                 aim = part.value.is_some().then(|| Aim::whole(part, option));
             }
-            Act::Menu { path } => self.menu(path)?,
+            Act::Menu { path } => {
+                self.mark(None);
+                self.menu(path)?;
+            }
         }
         let (mut report, after) = self.settle(&before);
         report.focus = after.as_ref().and_then(|after| {
@@ -490,7 +583,22 @@ impl Hand {
         report.came_forward = self.came_forward;
         report.took_ms = started.elapsed().as_millis() as u64;
         self.note(act, meant, before, &report, after.as_ref());
+        self.after = after;
         Ok(report)
+    }
+
+    /// Whether an act may start: nobody has called the hand off, and the person does not
+    /// use the app.
+    fn may_go_on(&self) -> Result<(), Refusal> {
+        if self.halt.load(Ordering::Relaxed) {
+            return Err(Refusal::CalledOff);
+        }
+        // Left in front by nobody's hand, an app may be worked there.
+        let nobody_uses_it = || self.may_borrow_the_front && keys::hands_are_off();
+        if self.leave_front_app_alone && self.in_front() && !nobody_uses_it() {
+            return Err(Refusal::InFront);
+        }
+        Ok(())
     }
 
     fn roots(&self) -> Result<Vec<Element>, Refusal> {
@@ -526,7 +634,7 @@ impl Hand {
         };
         let flag = |i: usize| got.get(i).and_then(|v| ax::flag(v));
         let role = text(ROLE).unwrap_or_default();
-        let role = role.strip_prefix("AX").unwrap_or(&role).to_owned();
+        let role = role.trim_prefix("AX").to_owned();
         let secret = text(SUBROLE).as_deref() == Some("AXSecureTextField");
         let value = (!secret && holds_a_value(&role))
             .then(|| {
@@ -582,7 +690,7 @@ impl Hand {
         target: &Target,
         can: impl Fn(&Part) -> bool,
     ) -> Result<(Part, Element), Refusal> {
-        let mut found: Vec<&Part> = match target {
+        let mut found: Vec<&Part> = match &target.settled(look)? {
             Target::Id(id) => look.parts.iter().filter(|p| p.id == *id).collect(),
             Target::Named { name, role } => {
                 let called = |by: fn(&Part) -> Option<&str>| -> Vec<&Part> {
@@ -896,6 +1004,16 @@ pub(super) fn sent(result: Result<(), AXError>) -> Result<(), Refusal> {
         // The app is busy with what the press opened. The next look tells.
         Ok(()) | Err(AXError::CannotComplete) => Ok(()),
         Err(error) => Err(ax::refusal(error)),
+    }
+}
+
+/// Looks once for nobody, so that the app has its page ready when it is needed.
+/// Chromium takes about two seconds for that, once, and begins with the first look.
+/// No window is moved.
+pub fn wake(pid: i32) {
+    if let Ok(mut hand) = Hand::on(pid) {
+        hand.may_move_the_window = false;
+        let _ = hand.look();
     }
 }
 

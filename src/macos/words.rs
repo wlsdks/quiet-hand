@@ -52,7 +52,8 @@ pub fn write_by_keys(pid: i32, element: &Element, text: &str) -> Result<(), Refu
     sleep(BETWEEN_LOOKS);
     let old = now(element);
     let not_taken = |now: String| Err(Refusal::NotTaken { now });
-    if !has_focus(element) || (text.contains('\n') && ax::role(element) != "AXTextArea") {
+    // A new line would be the Return key, and in a chat that sends what is written so far.
+    if !has_focus(element) || text.contains('\n') {
         return not_taken(old);
     }
     if !old.is_empty() {

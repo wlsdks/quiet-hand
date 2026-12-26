@@ -1,8 +1,11 @@
+mod apps;
 mod awake;
 mod ax;
 mod hand;
 mod keys;
+mod marks;
 mod menus;
+mod overlay;
 mod peek;
 mod picture;
 mod ways;
@@ -10,8 +13,10 @@ mod words;
 
 use serde::Serialize;
 
-pub use hand::Hand;
-pub use picture::picture;
+pub use apps::{App, installed, open, running, running_in_sight};
+pub use hand::{Hand, wake};
+pub use marks::{Doing, Marks, draw as draw_marks};
+pub use picture::{Pictured, picture, pictured};
 pub use ways::{Ended, Went};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -33,4 +38,10 @@ pub fn permission(bundle_id: &str, ask: bool) -> Permission {
     } else {
         Permission::None
     }
+}
+
+/// Whether macOS lets this program reach any app at all. With `ask`, macOS asks the person
+/// and puts this program into its list; the question about one app alone does not do that.
+pub fn permission_at_all(ask: bool) -> bool {
+    ax::trusted(None, ask)
 }

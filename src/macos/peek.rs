@@ -3,8 +3,10 @@
 //! have round corners, so a window that lies under such a corner is in sight for
 //! the system and as good as hidden for the person.
 
+use std::sync::atomic::{AtomicI32, Ordering};
+
 use objc2_core_foundation::{CFArray, CFDictionary, CFNumber, CFRetained, CFString, CFType};
-use objc2_core_graphics::{CGDisplayBounds, CGGetActiveDisplayList};
+use objc2_core_graphics::{CGDisplayBounds, CGEvent, CGGetActiveDisplayList};
 use objc2_core_graphics::{CGMainDisplayID, CGWindowListCopyWindowInfo, CGWindowListOption};
 
 use super::ax::{self, Element};
@@ -125,6 +127,27 @@ pub struct Window {
     pub frame: Frame,
 }
 
+/// The processes that have a window at all, also one that is minimised or on another
+/// desktop.
+pub fn owners() -> Vec<i32> {
+    let list = CGWindowListCopyWindowInfo(CGWindowListOption::OptionAll, 0);
+    let Some(list) = list else {
+        return Vec::new();
+    };
+    let list: CFRetained<CFArray<CFDictionary<CFString, CFType>>> =
+        unsafe { CFRetained::cast_unchecked(list) };
+    let owner = CFString::from_static_str("kCGWindowOwnerPID");
+    let owners = list
+        .iter()
+        .filter_map(|w| w.get(&owner)?.downcast_ref::<CFNumber>()?.as_i32());
+    owners.collect()
+}
+
+/// The name of the program that draws the marks, also those of another server.
+const MARKS_BELONG_TO: &str = "quiet-hand";
+/// The process that draws them for this one, whatever its name.
+pub static MARKS_DRAWN_BY: AtomicI32 = AtomicI32::new(0);
+
 /// The windows on the screen from the front to the back. Only owners, numbers
 /// and frames are read, no titles.
 pub fn windows() -> Vec<Window> {
@@ -152,6 +175,14 @@ pub fn windows() -> Vec<Window> {
         let Some(frame) = frame_of(&window) else {
             continue;
         };
+        // The frame that shows where the hand works lies above the app and covers nothing.
+        let name = window.get(&CFString::from_static_str("kCGWindowOwnerName"));
+        let drawn_by = f64::from(MARKS_DRAWN_BY.load(Ordering::Relaxed));
+        if name.is_some_and(|n| ax::text(&n).as_deref() == Some(MARKS_BELONG_TO))
+            || number("kCGWindowOwnerPID") == Some(drawn_by)
+        {
+            continue;
+        }
         let seen = number("kCGWindowAlpha") != Some(0.0);
         let whole = |key| number(key).map(|n| n as i32);
         if let (Some(owner), Some(number)) = (whole("kCGWindowOwnerPID"), whole("kCGWindowNumber"))
@@ -165,6 +196,12 @@ pub fn windows() -> Vec<Window> {
         }
     }
     found
+}
+
+pub fn is_under_the_pointer(pid: i32) -> bool {
+    let at = CGEvent::location(CGEvent::new(None).as_deref());
+    let there = windows().into_iter().find(|w| w.frame.holds((at.x, at.y)));
+    there.is_some_and(|w| w.owner == pid)
 }
 
 fn frame_of(window: &CFDictionary<CFString, CFType>) -> Option<Frame> {

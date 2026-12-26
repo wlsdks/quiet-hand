@@ -49,17 +49,59 @@ pub struct Look {
 
 /// Which part an act means.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(untagged)]
+#[serde(untagged, from = "Said")]
 pub enum Target {
     /// The number a look gave.
     Id(u32),
     /// The one part with this name, or the one text that reads so. Of several,
     /// the only one that can do what is asked; otherwise it is refused.
+    Named { name: String, role: Option<String> },
+}
+
+/// The ways a request may say it: `12`, `"Save"` or `{"name":"Save"}`.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Said {
+    Id(u32),
+    Text(String),
     Named {
         name: String,
         #[serde(default)]
         role: Option<String>,
     },
+}
+
+impl From<Said> for Target {
+    fn from(said: Said) -> Self {
+        match said {
+            Said::Id(id) => Self::Id(id),
+            Said::Text(name) => Self::Named { name, role: None },
+            Said::Named { name, role } => Self::Named { name, role },
+        }
+    }
+}
+
+impl Target {
+    /// `"12"` can be the name of a key or a day, and a number that was put in quotes.
+    /// The name goes first; if both are there, nobody chooses.
+    pub(crate) fn settled(&self, look: &Look) -> Result<Self, Refusal> {
+        let Self::Named { name, role: None } = self else {
+            return Ok(self.clone());
+        };
+        let Ok(id) = name.parse::<u32>() else {
+            return Ok(self.clone());
+        };
+        let reads = |p: &&Part| p.name == *name || p.value.as_deref() == Some(name);
+        let mut ids: Vec<u32> = look.parts.iter().filter(reads).map(|p| p.id).collect();
+        if !look.parts.iter().any(|p| p.id == id) || ids == [id] {
+            Ok(self.clone())
+        } else if ids.is_empty() {
+            Ok(Self::Id(id))
+        } else {
+            ids.push(id);
+            Err(Refusal::Ambiguous { ids })
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -193,8 +235,16 @@ pub enum Refusal {
     AppGone,
     /// The app does not answer.
     Stuck,
+    /// Since the act before something has come up that may want an answer.
+    CameUp {
+        new: Vec<String>,
+    },
     /// The person is using the app now.
     InFront,
+    /// The program was told to stop before the act was sent.
+    CalledOff,
+    /// The entry starts another app, which the person may not have allowed.
+    LeadsElsewhere,
     NoSuchPart,
     Ambiguous {
         ids: Vec<u32>,
@@ -240,7 +290,12 @@ impl std::fmt::Display for Refusal {
             Self::NotAllowed => f.write_str("macOS does not allow this program to reach the app"),
             Self::AppGone => f.write_str("the app is not running"),
             Self::Stuck => f.write_str("the app does not answer"),
+            Self::CameUp { new } => write!(f, "something has come up since the act before: {new:?}"),
             Self::InFront => f.write_str("the person is using the app now"),
+            Self::CalledOff => f.write_str("called off before anything was sent"),
+            Self::LeadsElsewhere => {
+                f.write_str("this menu hands things to other apps, so it is not used")
+            }
             Self::NoSuchPart => f.write_str("no such part; look again"),
             Self::Ambiguous { ids } => write!(f, "several parts have this name: {ids:?}"),
             Self::Secret => f.write_str("a password field is neither read nor written"),
