@@ -13,8 +13,8 @@ use std::{
 };
 
 use quiet_hand::{
-    Act, App, Asked, Ended, Hand, Keep, Outcome, Pictured, Refusal, Report, Way, as_text, open,
-    picture, pictured, report_as_text, running_in_sight, wake,
+    Act, App, Asked, Ended, Hand, Keep, Outcome, Pictured, Refusal, Report, Stop, Way, as_text,
+    open, picture, pictured, report_as_text, running_in_sight, wake,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -300,7 +300,15 @@ impl MacApps {
     fn keep_way(&mut self, asked: Option<&str>, said: Value) -> Result<Answer, String> {
         let Kept { name, keep } = serde_json::from_value(said).map_err(|e| e.to_string())?;
         let hand = &mut self.hand(asked)?.hand;
-        let way = hand.keep_way(&keep).map_err(|stop| stop.to_string())?;
+        let way = hand.keep_way(&keep).map_err(|stop| match stop {
+            // A model has done a finished task once more, only to have a way of it.
+            Stop::OnlyAPoint { .. } | Stop::NotTellable { .. } | Stop::NotSure { .. } => format!(
+                "{stop}. This task cannot be kept, and that is all right: what you did in the app is done. Do not do it again another way; finish now"
+            ),
+            stop => format!(
+                "{stop}. Only call keep_way again with other steps or another proof; do nothing more in the app for it"
+            ),
+        })?;
         let anew = self.store.keep(&name, &way).map_err(|e| e.to_string())?;
         Ok(Answer::text(if anew {
             format!("kept {name:?}; the one before is put aside")
