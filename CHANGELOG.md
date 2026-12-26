@@ -2,7 +2,7 @@
 
 Versions are 0.0.x for now: any of them may change the interface.
 
-## 0.0.1 (not released yet)
+## 0.0.1 (2026-12-27)
 
 The first release.
 
