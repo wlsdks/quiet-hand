@@ -14,7 +14,7 @@ use crate::{Act, Key, Look, Outcome, Part, Refusal, Report, Target, difference};
 
 const MOST_PARTS: usize = 5_000;
 const LONGEST_LOOK: Duration = Duration::from_secs(5);
-const ANSWER_WITHIN: f32 = 1.0;
+pub(super) const ANSWER_WITHIN: f32 = 1.0;
 pub(super) const PRESS_ANSWER_WITHIN: f32 = 0.25;
 /// A press that changes nothing for this long has changed nothing.
 pub(super) const QUIET_FOR: Duration = Duration::from_millis(500);
@@ -424,9 +424,7 @@ impl Hand {
         }
         if is_a_switch(&part.role) {
             if !matches!(to, "on" | "off") {
-                return Err(Refusal::NoSuchOption {
-                    options: vec!["on".into(), "off".into()],
-                });
+                return Err(Refusal::only(vec!["on".into(), "off".into()]));
             }
             return self.press(part, element);
         }
@@ -489,9 +487,7 @@ impl Hand {
     fn offer(&self, element: &Element, name: &str) -> Result<(), Refusal> {
         let actions = ax::actions(element);
         let Some(action) = actions.iter().find(|a| ax::spoken(a) == Some(name)) else {
-            return Err(Refusal::NoSuchOption {
-                options: ax::offered(&actions),
-            });
+            return Err(Refusal::only(ax::offered(&actions)));
         };
         sent(ax::perform(element, action, PRESS_ANSWER_WITHIN))
     }

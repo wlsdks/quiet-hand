@@ -139,7 +139,7 @@ const TASKS: [Task; 11] = [
             option: "Animal".into(),
         });
         let listed =
-            matches!(&refused, Err(Refusal::NoSuchOption { options }) if options.len() == 3);
+            matches!(&refused, Err(Refusal::NoSuchOption { options, .. }) if options.len() == 3);
         sleep(Duration::from_millis(300));
         Ok(listed
             && !s

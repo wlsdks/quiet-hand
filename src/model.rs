@@ -70,6 +70,7 @@ pub enum Act {
     /// so already is left alone. The name of a label means the control after it.
     Set {
         part: Target,
+        #[serde(alias = "text")]
         to: String,
     },
     /// Marks a passage in a text, for a command that works on what is marked.
@@ -176,7 +177,19 @@ pub enum Refusal {
     },
     NoSuchOption {
         options: Vec<String>,
+        /// The entries that are there but cannot be picked now.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        switched_off: Vec<String>,
     },
+}
+
+impl Refusal {
+    pub(crate) fn only(options: Vec<String>) -> Self {
+        Self::NoSuchOption {
+            options,
+            switched_off: Vec::new(),
+        }
+    }
 }
 
 impl std::fmt::Display for Refusal {
@@ -199,7 +212,16 @@ impl std::fmt::Display for Refusal {
             Self::NotTaken { now } => {
                 write!(f, "the field did not take the text; it holds {now:?}")
             }
-            Self::NoSuchOption { options } => write!(f, "no such entry; there are {options:?}"),
+            Self::NoSuchOption {
+                options,
+                switched_off,
+            } => {
+                write!(f, "no such entry; there are {options:?}")?;
+                if !switched_off.is_empty() {
+                    write!(f, " and, switched off now, {switched_off:?}")?;
+                }
+                Ok(())
+            }
         }
     }
 }

@@ -36,7 +36,7 @@ def act(name, a):
     a = {k: v for k, v in a.items() if k != "act"}
     if "part" in a: a["part"] = int(a["part"]) if isinstance(a["part"], int) or a["part"].isdigit() else {"name": a["part"]}
     r = ask({"act": name, **a})
-    if r.get("refused") == "no_such_option" and a.get("path") == []: return "entries: " + json.dumps(r["options"], ensure_ascii=False), True
+    if r.get("refused") == "no_such_option" and a.get("path") == []: return r["told"].replace("no such entry; there are", "entries:"), True
     if "outcome" not in r: return "refused: " + r.get("told", json.dumps(r, ensure_ascii=False)), False
     says = SAYS[r["outcome"]] + (" (still changing)" if r["still_changing"] else "") + (" (the app was in front for a moment)" if r["came_forward"] else "")
     return says + "\n" + r["told"], r["outcome"] == "changed" or name in ("mark", "key", "set")

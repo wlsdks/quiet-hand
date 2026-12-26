@@ -8,7 +8,9 @@ use std::{
 
 use super::{
     ax::{self, Element},
-    hand::{BETWEEN_LOOKS, Hand, MENU_OPENS_WITHIN, PRESS_ANSWER_WITHIN, QUIET_FOR, sent},
+    hand::{
+        ANSWER_WITHIN, BETWEEN_LOOKS, Hand, MENU_OPENS_WITHIN, PRESS_ANSWER_WITHIN, QUIET_FOR, sent,
+    },
     keys,
 };
 use crate::{Look, Part, Refusal};
@@ -45,9 +47,7 @@ impl Hand {
             self.wait_until_gone(items[0].id);
             return Err(match picked {
                 Some(_) => Refusal::SwitchedOff,
-                None => Refusal::NoSuchOption {
-                    options: items.into_iter().map(|p| p.name).collect(),
-                },
+                None => Refusal::only(items.into_iter().map(|p| p.name).collect()),
             });
         };
         let element_of_item = self.parts[&item.id].clone();
@@ -100,9 +100,7 @@ impl Hand {
                 sleep(BETWEEN_LOOKS);
             }
         }
-        Err(Refusal::NoSuchOption {
-            options: Vec::new(),
-        })
+        Err(Refusal::only(Vec::new()))
     }
 
     /// Opens what a right click opens. A menu of the system is shut again when
@@ -114,15 +112,25 @@ impl Hand {
         element: &Element,
         path: &[String],
     ) -> Result<(), Refusal> {
-        match self.menu_once(before, element, path) {
-            Err(Refusal::SwitchedOff) => self.in_front_for_a_moment(|hand| {
-                // Until the app has noticed, its entries stay switched off.
-                hand.in_front()
-                    .then(|| hand.menu_once(before, element, path))
-                    .filter(|r| *r != Err(Refusal::SwitchedOff))
-            }),
-            result => result,
+        let held_back = |r: &Result<(), Refusal>| match r {
+            Err(Refusal::SwitchedOff) => true,
+            Err(Refusal::NoSuchOption { switched_off, .. }) => !switched_off.is_empty(),
+            _ => false,
+        };
+        let result = self.menu_once(before, element, path);
+        if !held_back(&result) || !self.may_borrow_the_front {
+            return result;
         }
+        // Until the app has noticed that it is in front, its entries stay off.
+        self.with_the_front(|hand| {
+            let started = Instant::now();
+            loop {
+                let again = hand.menu_once(before, element, path);
+                if !held_back(&again) || started.elapsed() > LONGEST_BORROWED {
+                    return again;
+                }
+            }
+        })
     }
 
     fn menu_once(
@@ -178,23 +186,6 @@ impl Hand {
         Err(Refusal::NoMenu)
     }
 
-    /// Tries a command that is switched off from behind once more in front.
-    fn in_front_for_a_moment(
-        &mut self,
-        act: impl Fn(&mut Self) -> Option<Result<(), Refusal>>,
-    ) -> Result<(), Refusal> {
-        self.with_the_front(|hand| {
-            let started = Instant::now();
-            while hand.borrowing && started.elapsed() < LONGEST_BORROWED {
-                if let Some(result) = act(hand) {
-                    return result;
-                }
-                sleep(BETWEEN_LOOKS);
-            }
-            Err(Refusal::SwitchedOff)
-        })
-    }
-
     /// Runs `act` with the app in front if that is allowed and nobody is using
     /// the mouse or the keyboard, and gives the front back. Apps send many
     /// commands to the window in front, and from behind they reach nothing.
@@ -240,9 +231,7 @@ impl Hand {
                     continue;
                 }
                 None => {
-                    refusal = Some(Refusal::NoSuchOption {
-                        options: names(entries.into_iter().map(|(_, p)| p)),
-                    });
+                    refusal = Some(told(entries.into_iter().map(|(_, p)| p)));
                 }
             }
             break;
@@ -254,17 +243,18 @@ impl Hand {
         if let Some(first) = first {
             self.wait_until_gone(first);
         }
-        Err(refusal.unwrap_or_else(|| Refusal::NoSuchOption {
-            options: names(
+        Err(refusal.unwrap_or_else(|| {
+            told(
                 menu.iter()
                     .filter(|p| p.role == "MenuItem" && p.depth == depth),
-            ),
+            )
         }))
     }
 
     pub(super) fn menu(&mut self, path: &[String]) -> Result<(), Refusal> {
         let bar = ax::value(&self.app, "AXMenuBar").map_err(ax::refusal)?;
         let mut here = ax::element(&bar).ok_or(Refusal::NoSuchPart)?;
+        let mut title_in_bar = None;
         for (step, name) in path.iter().enumerate() {
             let children = |e: &Element| {
                 ax::value(e, "AXChildren")
@@ -292,36 +282,55 @@ impl Hand {
                         .map(title)
                         .filter(|t| !t.is_empty())
                         .collect();
-                    return Err(Refusal::NoSuchOption { options });
+                    return Err(Refusal::only(options));
                 }
             };
+            if step == 0 {
+                title_in_bar = Some(here.clone());
+            }
         }
         if path.len() < 2 {
             return Err(Refusal::CannotPress);
         }
-        if ax::value(&here, "AXEnabled")
-            .ok()
-            .and_then(|e| ax::flag(&e))
-            == Some(false)
-        {
-            return self.in_front_for_a_moment(|_| {
-                (ax::value(&here, "AXEnabled")
-                    .ok()
-                    .and_then(|e| ax::flag(&e))
-                    == Some(true))
-                .then(|| sent(ax::perform(&here, "AXPress", PRESS_ANSWER_WITHIN)))
-            });
+        let switched_off = || {
+            let enabled = ax::value(&here, "AXEnabled").ok();
+            enabled.and_then(|e| ax::flag(&e)) == Some(false)
+        };
+        if switched_off() && !self.may_borrow_the_front {
+            return Err(Refusal::SwitchedOff);
         }
-        self.with_the_front(|_| sent(ax::perform(&here, "AXPress", PRESS_ANSWER_WITHIN)))
+        self.with_the_front(|hand| {
+            // An app decides what is on only when it opens the menu.
+            if switched_off()
+                && hand.borrowing
+                && let Some(title) = title_in_bar
+            {
+                let _ = ax::perform(&title, "AXPress", ANSWER_WITHIN);
+                let started = Instant::now();
+                while switched_off() && started.elapsed() < LONGEST_BORROWED {
+                    sleep(BETWEEN_LOOKS);
+                }
+                if switched_off() {
+                    let _ = ax::perform(&title, "AXCancel", ANSWER_WITHIN);
+                }
+            }
+            if switched_off() {
+                return Err(Refusal::SwitchedOff);
+            }
+            sent(ax::perform(&here, "AXPress", PRESS_ANSWER_WITHIN))
+        })
     }
 }
 
-/// The entries that can be picked now.
-fn names<'a>(entries: impl Iterator<Item = &'a Part>) -> Vec<String> {
-    entries
-        .filter(|p| p.enabled && !p.name.is_empty())
-        .map(|p| p.name.clone())
-        .collect()
+/// The entries of a menu, those that cannot be picked now apart.
+fn told<'a>(entries: impl Iterator<Item = &'a Part>) -> Refusal {
+    let named = entries.filter(|p| !p.name.is_empty());
+    let (on, off): (Vec<&Part>, Vec<&Part>) = named.partition(|p| p.enabled);
+    let names = |parts: Vec<&Part>| parts.into_iter().map(|p| p.name.clone()).collect();
+    Refusal::NoSuchOption {
+        options: names(on),
+        switched_off: names(off),
+    }
 }
 
 /// The entries at one depth, from a place on until that menu ends.
@@ -359,8 +368,11 @@ mod tests {
             part(3, "Menu", ""),
             part(4, "MenuItem", "Mail"),
         ];
-        let told = |from, depth| names(entries(&menu, from, depth).into_iter().map(|(_, p)| p));
-        assert_eq!(told(0, 2), ["Open", "Move", "Share"]);
-        assert_eq!(told(3, 4), ["Trash", "Work"]);
+        let names = |from, depth| -> Vec<String> {
+            let entries = entries(&menu, from, depth);
+            entries.into_iter().map(|(_, p)| p.name.clone()).collect()
+        };
+        assert_eq!(names(0, 2), ["Open", "Move", "Share"]);
+        assert_eq!(names(3, 4), ["Trash", "Work"]);
     }
 }
