@@ -1,19 +1,13 @@
 use std::fmt::Write;
 
-use crate::{
-    Change, Look, Part,
-    model::{NO_LETTER, is_a_switch},
-};
+use crate::{Change, Look, Part, model::NO_LETTER};
 
 /// Of a label, and of a text somebody writes in.
 const LONGEST: usize = 160;
 const LONGEST_WRITTEN: usize = 2_000;
 /// How many parts that went are named one by one.
 const MOST_GONE: usize = 8;
-/// A page can hide a box from everybody but the keyboard. It then has no name,
-/// shows up only while it has the focus, and one such app always starts at "off".
-const HIDDEN: &str =
-    " (the app hides this box, so its state here can be wrong: check it in a picture)";
+const DOUBTFUL: &str = " = unknown (the app does not tell its state: see it in a picture)";
 
 /// The look as lines an agent reads. Frames without a name are left out and
 /// what they hold moves up. Text of the app is always quoted: it is data.
@@ -91,6 +85,9 @@ fn line(part: &Part) -> String {
     if !part.name.is_empty() {
         let _ = write!(out, " {}", quoted(&part.name, LONGEST));
     }
+    if part.doubtful {
+        out.push_str(DOUBTFUL);
+    }
     if let Some(value) = &part.value {
         let most = if is_written_in(part) {
             LONGEST_WRITTEN
@@ -115,9 +112,6 @@ fn line(part: &Part) -> String {
         if is {
             let _ = write!(out, " ({word})");
         }
-    }
-    if part.focused && part.name.is_empty() && is_a_switch(&part.role) {
-        out.push_str(HIDDEN);
     }
     out
 }
@@ -188,12 +182,10 @@ mod tests {
 
     #[test]
     fn the_state_of_a_hidden_box_is_not_vouched_for() {
-        let mut hidden = part(1, 0, "CheckBox", "", Some("off"));
-        hidden.focused = true;
-        let mut named = part(2, 0, "CheckBox", "Sound", Some("off"));
-        named.focused = true;
-        assert!(line(&hidden).contains("can be wrong"));
-        assert!(!line(&named).contains("can be wrong"));
+        let mut hidden = part(1, 0, "CheckBox", "", None);
+        hidden.doubtful = true;
+        assert!(line(&hidden).contains("unknown"));
+        assert!(!line(&hidden).contains("off"));
     }
 
     #[test]

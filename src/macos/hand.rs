@@ -11,7 +11,7 @@ use super::{
     keys, words,
 };
 use crate::{
-    Act, Key, Look, Outcome, Part, Refusal, Report, Target, difference, model::is_a_switch,
+    Act, Asked, Key, Look, Outcome, Part, Refusal, Report, Target, difference, model::is_a_switch,
 };
 
 const MOST_PARTS: usize = 5_000;
@@ -60,10 +60,18 @@ const MOST_STEPS_OUT: usize = 6;
 /// How far behind its label a control may stand.
 const MOST_PARTS_TO_CONTROL: usize = 6;
 
+/// What a part shall be once the act is over.
+struct Aim {
+    part: Part,
+    end: String,
+    /// The end is what the text closes with, not all of it.
+    behind: bool,
+}
+
 /// A hand on one running app.
 pub struct Hand {
     pub(super) app: Element,
-    pid: i32,
+    pub(super) pid: i32,
     asked: Names,
     numbers: HashMap<Element, u32>,
     next: u32,
@@ -73,10 +81,21 @@ pub struct Hand {
     starting: bool,
     /// Windows that have been given their time to show something.
     waited_for: HashSet<u32>,
+    /// Switches that were seen without the focus, by number and by name: they
+    /// are in the page like any other part and tell their state.
+    open_switches: HashSet<u32>,
+    open_names: HashSet<String>,
+    /// Switches that showed up only with the focus. A page hides such a box from
+    /// everybody but the keyboard, draws another one and does not keep the two alike.
+    doubted: HashSet<u32>,
+    /// Switches that read the same after a press, and what they read.
+    mute: HashMap<u32, Option<String>>,
     /// Whose front it was when the act began.
     pub(super) persons_app: Option<Element>,
     pub(super) came_forward: bool,
     pub(super) borrowing: bool,
+    /// The app takes itself for the active one, but is not in front.
+    pub(super) awake: bool,
     /// Refuse to act while the person has the app in front.
     pub leave_front_app_alone: bool,
     /// Some apps switch their commands off unless they are in front. With this
@@ -106,19 +125,23 @@ impl Hand {
             parts: HashMap::new(),
             starting,
             waited_for: HashSet::new(),
+            open_switches: HashSet::new(),
+            open_names: HashSet::new(),
+            doubted: HashSet::new(),
+            mute: HashMap::new(),
             persons_app: None,
             came_forward: false,
             borrowing: false,
+            awake: false,
             leave_front_app_alone: true,
             may_borrow_the_front: false,
         })
     }
 
     pub fn in_front(&self) -> bool {
-        ax::value(&self.app, "AXFrontmost")
-            .ok()
-            .and_then(|v| ax::flag(&v))
-            .unwrap_or(false)
+        // An app that takes itself for the active one says that it is in front.
+        // It is not while the person's app says so too.
+        ax::says_front(&self.app) && !self.persons_app.as_ref().is_some_and(|a| ax::says_front(a))
     }
 
     /// Reads every window. The menu bar is left out: its first menu names the
@@ -169,6 +192,7 @@ impl Hand {
             self.give_the_front_back();
         }
         let started = Instant::now();
+        let first_new = self.next;
         let mut look = Look::default();
         let mut waiting: Vec<(Element, u16)> =
             self.roots()?.into_iter().rev().map(|w| (w, 0)).collect();
@@ -206,13 +230,42 @@ impl Hand {
             look.parts.push(part);
         }
         self.numbers = numbers;
+        self.doubt(&mut look, first_new);
         look.took_ms = started.elapsed().as_millis() as u64;
         Ok(look)
+    }
+
+    /// Takes away the state of a switch that is there for the keyboard only.
+    fn doubt(&mut self, look: &mut Look, first_new: u32) {
+        let new = |p: &Part| p.id >= first_new && !(p.name.is_empty() && p.value.is_none());
+        let new_ones = look.parts.iter().filter(|p| new(p)).count();
+        for part in look.parts.iter_mut().filter(|p| is_a_switch(&p.role)) {
+            if part.focused {
+                let known = self.open_switches.contains(&part.id)
+                    || !part.name.is_empty() && self.open_names.contains(&part.name);
+                let came_alone = first_new > 1 && new(part) && new_ones == 1;
+                if !known && (part.name.is_empty() || came_alone) {
+                    self.doubted.insert(part.id);
+                }
+            } else {
+                self.open_switches.insert(part.id);
+                self.open_names.insert(part.name.clone());
+                self.doubted.remove(&part.id);
+            }
+            // One that reads differently after all does tell.
+            self.mute
+                .retain(|id, read| *id != part.id || *read == part.value);
+            if self.doubted.contains(&part.id) || self.mute.contains_key(&part.id) {
+                part.doubtful = true;
+                part.value = None;
+            }
+        }
     }
 
     /// Does one act and tells what the app shows differently afterwards.
     pub fn act(&mut self, act: &Act) -> Result<Report, Refusal> {
         let started = Instant::now();
+        self.persons_app = ax::in_front_beside(&self.app);
         // Left in front by nobody's hand, an app may be worked there.
         let nobody_uses_it = || self.may_borrow_the_front && keys::hands_are_off();
         if self.leave_front_app_alone && self.in_front() && !nobody_uses_it() {
@@ -220,21 +273,25 @@ impl Hand {
         }
         // Some apps bring themselves forward when they open a dialog. Nobody
         // can keep them from it, but the person gets the front back at once.
-        self.persons_app = ax::in_front_now().filter(|front| *front != self.app);
         self.came_forward = false;
         let before = self.look()?;
+        let mut aim = None;
+        let mut blind = false;
         match act {
             Act::Press { part } => {
                 let (part, element) = self.find(&before, part, can_be_pressed)?;
+                blind = part.doubtful;
                 self.press(&part, &element)?;
             }
             Act::Write { part, text } => {
                 let (part, element) = self.find(&before, part, words::takes_text)?;
                 words::write(&part, &element, text)?;
+                aim = Some(Aim::whole(part, text));
             }
             Act::Set { part, to } => {
                 let (part, element) = self.find_control(&before, part, to)?;
                 self.set(&before, &part, &element, to)?;
+                aim = Some(Aim::whole(part, to));
             }
             Act::Mark { part, text } => {
                 let (part, element) = self.find(&before, part, words::takes_text)?;
@@ -243,6 +300,10 @@ impl Hand {
             Act::Append { part, text } => {
                 let (part, element) = self.find(&before, part, words::takes_text)?;
                 words::append(&part, &element, text)?;
+                aim = Some(Aim {
+                    behind: true,
+                    ..Aim::whole(part, text)
+                });
             }
             Act::MenuOf { part, path } => {
                 let (_, element) = self.find(&before, part, |_| true)?;
@@ -252,14 +313,32 @@ impl Hand {
                 let (_, element) = self.find(&before, part, |p| p.offers.contains(name))?;
                 self.offer(&element, name)?;
             }
-            Act::Key { key } => self.key(*key)?,
+            Act::Key { key } => {
+                blind = matches!(key, Key::Space | Key::Enter)
+                    && before.parts.iter().any(|p| p.focused && p.doubtful);
+                self.key(*key)?;
+            }
             Act::Choose { part, option } => {
                 let (part, element) = self.find(&before, part, |p| p.pressable)?;
                 self.choose(&before, &part, &element, option)?;
+                // A menu of commands shows no choice of its own.
+                aim = part.value.is_some().then(|| Aim::whole(part, option));
             }
             Act::Menu { path } => self.menu(path)?,
         }
-        let mut report = self.settle(&before);
+        let (mut report, after) = self.settle(&before);
+        report.asked = match (aim, after) {
+            // Pressed, and it reads as before: the app does not tell what it did.
+            // Pressing again could undo it.
+            (Some(aim), Some(after)) if aim.pressed_in_vain(&after) => {
+                self.mute.insert(aim.part.id, aim.part.value);
+                Asked::Unknown
+            }
+            (Some(aim), Some(after)) => aim.met_by(&after),
+            (Some(_), None) => Asked::Unknown,
+            (None, _) if blind => Asked::Unknown,
+            (None, _) => Asked::NoEnd,
+        };
         report.came_forward = self.came_forward;
         report.took_ms = started.elapsed().as_millis() as u64;
         Ok(report)
@@ -336,6 +415,7 @@ impl Hand {
             offers: ax::offered(&actions),
             role,
             secret,
+            doubtful: false,
         };
         Ok((
             part,
@@ -437,6 +517,9 @@ impl Hand {
         element: &Element,
         to: &str,
     ) -> Result<(), Refusal> {
+        if part.doubtful {
+            return Err(Refusal::Doubtful);
+        }
         if part.value.as_deref() == Some(to) {
             return Ok(());
         }
@@ -496,7 +579,8 @@ impl Hand {
         // Only the system's own menus have entries that can be picked.
         let of_a_menu =
             part.role == "MenuItem" && ax::actions(element).iter().any(|a| a == "AXPick");
-        if of_a_menu {
+        // Waking the app now would shut the menu.
+        if of_a_menu && self.may_borrow_the_front && keys::hands_are_off() {
             return self.with_the_front(|hand| hand.press_here(part, element));
         }
         self.press_here(part, element)
@@ -536,8 +620,8 @@ impl Hand {
         }
     }
 
-    /// Looks until the app has stopped changing.
-    fn settle(&mut self, before: &Look) -> Report {
+    /// Looks until the app has stopped changing, and hands over the last look.
+    fn settle(&mut self, before: &Look) -> (Report, Option<Look>) {
         let started = Instant::now();
         let mut last: Option<(Look, Instant)> = None;
         loop {
@@ -547,7 +631,7 @@ impl Hand {
                 if waited < LONGEST_WAIT {
                     continue;
                 }
-                return report(Outcome::Unknown, Default::default(), true);
+                return (report(Outcome::Unknown, Default::default(), true), None);
             };
             let change = difference(before, &now);
             let since = match &last {
@@ -557,15 +641,55 @@ impl Hand {
             // The old page has left and the new one is not there yet.
             let between = change.new.is_empty() && change.gone.len() > 3 && waited < QUIET_FOR;
             if !change.is_empty() && !between && since.elapsed() >= SETTLED_FOR {
-                return report(Outcome::Changed, change, false);
+                return (report(Outcome::Changed, change, false), Some(now));
             }
             if change.is_empty() && waited > QUIET_FOR {
-                return report(Outcome::NothingChanged, change, false);
+                return (report(Outcome::NothingChanged, change, false), Some(now));
             }
             if waited > LONGEST_WAIT {
-                return report(Outcome::Changed, change, true);
+                return (report(Outcome::Changed, change, true), Some(now));
             }
             last = Some((now, since));
+        }
+    }
+}
+
+impl Aim {
+    fn whole(part: Part, end: &str) -> Self {
+        Self {
+            part,
+            end: end.into(),
+            behind: false,
+        }
+    }
+
+    fn pressed_in_vain(&self, look: &Look) -> bool {
+        is_a_switch(&self.part.role)
+            && self.part.value.as_ref() != Some(&self.end)
+            && look
+                .parts
+                .iter()
+                .any(|p| p.id == self.part.id && p.value == self.part.value)
+    }
+
+    /// Reads the part in the last look. A page that drew itself anew has it
+    /// under another number, but then its name must be its own.
+    fn met_by(&self, look: &Look) -> Asked {
+        let same = |p: &&Part| p.role == self.part.role && p.name == self.part.name;
+        let mut alike = look.parts.iter().filter(same);
+        let found = match look.parts.iter().find(|p| p.id == self.part.id) {
+            None if self.part.name.is_empty() => None,
+            None => alike.next().filter(|_| alike.next().is_none()),
+            found => found,
+        };
+        let Some(now) = found.filter(|p| !p.doubtful).and_then(|p| p.value.as_ref()) else {
+            return Asked::Unknown;
+        };
+        let (is, end) = (now.trim_end(), self.end.trim_end());
+        if is == end || self.behind && is.ends_with(end) {
+            Asked::So
+        } else {
+            Asked::NotSo { now: now.clone() }
         }
     }
 }
@@ -573,6 +697,7 @@ impl Hand {
 fn report(outcome: Outcome, change: crate::Change, still_changing: bool) -> Report {
     Report {
         outcome,
+        asked: Asked::NoEnd,
         change,
         still_changing,
         came_forward: false,

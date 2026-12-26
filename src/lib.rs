@@ -13,7 +13,7 @@ mod text;
 mod macos;
 
 pub use difference::{Change, difference};
-pub use model::{Act, Key, Look, Outcome, Part, Refusal, Report, Target};
+pub use model::{Act, Asked, Key, Look, Outcome, Part, Refusal, Report, Target};
 pub use text::{as_text, change_as_text};
 
 #[cfg(target_os = "macos")]

@@ -28,6 +28,8 @@ pub struct Part {
     pub offers: Vec<String>,
     /// A password field. Its value is never asked for.
     pub secret: bool,
+    /// The app does not tell reliably whether this is on. There is no value then.
+    pub doubtful: bool,
 }
 
 /// What the app showed at one moment.
@@ -135,9 +137,25 @@ pub enum Outcome {
     Unknown,
 }
 
+/// Whether the app shows what the act asked for, read anew at the end.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "is", rename_all = "snake_case")]
+pub enum Asked {
+    /// The act named no end, as a press does not. Only the change tells.
+    NoEnd,
+    /// The part is as asked. That is what the app shows; whether it has saved
+    /// it is another question.
+    So,
+    /// The part is something else, also if it was right for a moment.
+    NotSo { now: String },
+    /// The app does not tell. Nobody may call this done without another look.
+    Unknown,
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub struct Report {
     pub outcome: Outcome,
+    pub asked: Asked,
     pub change: Change,
     /// The app was still changing when the wait ended.
     pub still_changing: bool,
@@ -164,6 +182,11 @@ pub enum Refusal {
     },
     Secret,
     SwitchedOff,
+    /// Off, and the app is behind. Some apps keep a command off until they are
+    /// in front; from behind nothing more can be tried.
+    OffBehind,
+    /// The app does not tell whether this is on, so it cannot be set.
+    Doubtful,
     CannotPress,
     CannotWrite,
     /// The text holds pictures or boxes that read as no letter. Writing it anew
@@ -203,6 +226,12 @@ impl std::fmt::Display for Refusal {
             Self::Ambiguous { ids } => write!(f, "several parts have this name: {ids:?}"),
             Self::Secret => f.write_str("a password field is neither read nor written"),
             Self::SwitchedOff => f.write_str("the app has switched this off"),
+            Self::OffBehind => f.write_str(
+                "the app has switched this off, and it is behind; some commands work only with the app in front, which this program may not do now",
+            ),
+            Self::Doubtful => f.write_str(
+                "the app does not tell whether this is on; see it in a picture, press it once only if it is wrong there, and see it in a picture again",
+            ),
             Self::CannotPress => f.write_str("this part offers no way to press it"),
             Self::CannotWrite => f.write_str("this part takes no text and is no label of a control"),
             Self::WouldLose => f.write_str(

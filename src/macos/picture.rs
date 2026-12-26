@@ -22,7 +22,7 @@ pub fn picture(pid: i32, file: &Path) -> Result<(), Refusal> {
     }
 }
 
-fn foremost_window(pid: i32) -> Option<i32> {
+pub(super) fn foremost_window(pid: i32) -> Option<i32> {
     let windows = CGWindowListCopyWindowInfo(CGWindowListOption::OptionOnScreenOnly, 0)?;
     let windows: CFRetained<CFArray<CFDictionary<CFString, CFType>>> =
         unsafe { CFRetained::cast_unchecked(windows) };

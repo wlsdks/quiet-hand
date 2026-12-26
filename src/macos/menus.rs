@@ -7,6 +7,7 @@ use std::{
 };
 
 use super::{
+    awake::Awake,
     ax::{self, Element},
     hand::{
         ANSWER_WITHIN, BETWEEN_LOOKS, Hand, MENU_OPENS_WITHIN, PRESS_ANSWER_WITHIN, QUIET_FOR, sent,
@@ -21,6 +22,8 @@ const MOST_STEPS_OUT: usize = 8;
 const LONGEST_BORROWED: Duration = Duration::from_millis(900);
 const FRONT_COMES_WITHIN: Duration = Duration::from_millis(300);
 /// A command starts after its menu has closed and needs the front until then.
+/// Time for an app to say anew what is on. Its menu is open meanwhile.
+const SAYS_ANEW_WITHIN: Duration = Duration::from_millis(200);
 const COMMAND_RUNS_WITHIN: Duration = Duration::from_millis(150);
 
 impl Hand {
@@ -118,7 +121,7 @@ impl Hand {
             _ => false,
         };
         let result = self.menu_once(before, element, path);
-        if !held_back(&result) || !self.may_borrow_the_front {
+        if !held_back(&result) {
             return result;
         }
         // Until the app has noticed that it is in front, its entries stay off.
@@ -126,7 +129,13 @@ impl Hand {
             let started = Instant::now();
             loop {
                 let again = hand.menu_once(before, element, path);
-                if !held_back(&again) || started.elapsed() > LONGEST_BORROWED {
+                if !held_back(&again) {
+                    return again;
+                }
+                if !hand.borrowing {
+                    return again.map_err(off_behind);
+                }
+                if started.elapsed() > LONGEST_BORROWED {
                     return again;
                 }
             }
@@ -186,12 +195,23 @@ impl Hand {
         Err(Refusal::NoMenu)
     }
 
-    /// Runs `act` with the app in front if that is allowed and nobody is using
-    /// the mouse or the keyboard, and gives the front back. Apps send many
-    /// commands to the window in front, and from behind they reach nothing.
+    /// Apps send many commands to the window in front, and from behind they reach
+    /// nothing. So the app is told that it is the active one while `act` runs. If
+    /// it may be in front and nobody is using the mouse or the keyboard, it is
+    /// put there instead, and the front is given back.
     pub(super) fn with_the_front<T>(&mut self, act: impl FnOnce(&mut Self) -> T) -> T {
-        if self.borrowing || !self.may_borrow_the_front || !keys::hands_are_off() {
+        if self.borrowing || self.awake {
             return act(self);
+        }
+        if !self.may_borrow_the_front || !keys::hands_are_off() {
+            let awake = Awake::new(self.pid);
+            self.awake = true;
+            let result = act(self);
+            self.awake = false;
+            if awake.is_some() {
+                sleep(COMMAND_RUNS_WITHIN);
+            }
+            return result;
         }
         self.borrowing = true;
         let _ = ax::set_true(&self.app, "AXFrontmost");
@@ -296,18 +316,19 @@ impl Hand {
             let enabled = ax::value(&here, "AXEnabled").ok();
             enabled.and_then(|e| ax::flag(&e)) == Some(false)
         };
-        if switched_off() && !self.may_borrow_the_front {
-            return Err(Refusal::SwitchedOff);
-        }
         self.with_the_front(|hand| {
             // An app decides what is on only when it opens the menu.
             if switched_off()
-                && hand.borrowing
                 && let Some(title) = title_in_bar
             {
                 let _ = ax::perform(&title, "AXPress", ANSWER_WITHIN);
                 let started = Instant::now();
-                while switched_off() && started.elapsed() < LONGEST_BORROWED {
+                let within = if hand.borrowing {
+                    LONGEST_BORROWED
+                } else {
+                    SAYS_ANEW_WITHIN
+                };
+                while switched_off() && started.elapsed() < within {
                     sleep(BETWEEN_LOOKS);
                 }
                 if switched_off() {
@@ -315,10 +336,21 @@ impl Hand {
                 }
             }
             if switched_off() {
-                return Err(Refusal::SwitchedOff);
+                return Err(if hand.borrowing {
+                    Refusal::SwitchedOff
+                } else {
+                    Refusal::OffBehind
+                });
             }
             sent(ax::perform(&here, "AXPress", PRESS_ANSWER_WITHIN))
         })
+    }
+}
+
+fn off_behind(refusal: Refusal) -> Refusal {
+    match refusal {
+        Refusal::SwitchedOff => Refusal::OffBehind,
+        other => other,
     }
 }
 

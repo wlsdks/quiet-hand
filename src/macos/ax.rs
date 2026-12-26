@@ -31,9 +31,9 @@ pub fn app(pid: i32) -> Element {
     unsafe { AXUIElement::new_application(pid) }
 }
 
-/// The app the person is in: of those with a window, the one that says it is in
-/// front. The list of windows is asked for its owners only, not their titles.
-pub fn in_front_now() -> Option<Element> {
+/// The app the person is in, if it is not `but`: of those with a window, the one
+/// that says it is in front. `but` may only take itself for that. The list of windows is asked for its owners only, not their titles.
+pub fn in_front_beside(but: &AXUIElement) -> Option<Element> {
     let windows = CGWindowListCopyWindowInfo(CGWindowListOption::OptionOnScreenOnly, 0)?;
     let windows: CFRetained<CFArray<CFDictionary<CFString, CFType>>> =
         unsafe { CFRetained::cast_unchecked(windows) };
@@ -46,9 +46,13 @@ pub fn in_front_now() -> Option<Element> {
         }
         asked.push(pid);
         let app = app(pid);
-        let front = value(&app, "AXFrontmost").ok().and_then(|v| flag(&v));
-        (front == Some(true)).then_some(app)
+        (&*app != but && says_front(&app)).then_some(app)
     })
+}
+
+pub fn says_front(app: &AXUIElement) -> bool {
+    let front = value(app, "AXFrontmost").ok();
+    front.and_then(|v| flag(&v)) == Some(true)
 }
 
 /// The longest wait for one answer, for every part this process asks.

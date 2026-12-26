@@ -11,7 +11,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use quiet_hand::{Act, Hand, Outcome, Refusal, Report, Target, as_text};
+use quiet_hand::{Act, Asked, Hand, Key, Outcome, Refusal, Report, Target, as_text};
 use serde_json::Value;
 
 struct Sample {
@@ -110,7 +110,7 @@ impl Sample {
 
 type Task = (&'static str, fn(&mut Sample) -> Result<bool, Refusal>);
 
-const TASKS: [Task; 11] = [
+const TASKS: [Task; 15] = [
     ("add an entry in Korean", |s| {
         s.write("Name", "망치 세트")?;
         s.press("Add")?;
@@ -175,6 +175,59 @@ const TASKS: [Task; 11] = [
     ("a part that is off is refused", |s| {
         Ok(s.press("Send").err() == Some(Refusal::SwitchedOff))
     }),
+    ("a field that puts its text back is not called done", |s| {
+        if s.name == "swiftui" {
+            return Ok(true);
+        }
+        let kept = s.write("Most", "7")?.asked == Asked::So;
+        let now = s.write("Most", "50")?.asked;
+        Ok(kept && now == Asked::NotSo { now: "10".into() } && s.truth("most") == "10")
+    }),
+    ("a hidden box is not vouched for and not set", |s| {
+        if s.name == "swiftui" {
+            return Ok(true);
+        }
+        s.write("Most", "6")?;
+        s.hand.act(&Act::Key { key: Key::Tab })?;
+        let look = s.hand.look()?;
+        let Some(hidden) = look.parts.iter().find(|p| p.doubtful) else {
+            return Ok(false);
+        };
+        let refused = s.hand.act(&Act::Set {
+            part: Target::Id(hidden.id),
+            to: "off".into(),
+        });
+        let pressed = s.hand.act(&Act::Key { key: Key::Space })?;
+        Ok(hidden.value.is_none()
+            && refused.err() == Some(Refusal::Doubtful)
+            && pressed.asked == Asked::Unknown
+            && s.truth("quiet") == false)
+    }),
+    ("a switch that tells no change is not called done", |s| {
+        if s.name == "swiftui" {
+            return Ok(true);
+        }
+        let set = Act::Set {
+            part: named("Stubborn"),
+            to: "on".into(),
+        };
+        let first = s.hand.act(&set)?.asked;
+        // Once more would switch it back.
+        let again = s.hand.act(&set).err();
+        Ok(first == Asked::Unknown
+            && again == Some(Refusal::Doubtful)
+            && s.truth("stubborn") == true)
+    }),
+    ("a box is set and read anew", |s| {
+        let mut set = |to: &str| {
+            s.hand.act(&Act::Set {
+                part: named("Shared"),
+                to: to.into(),
+            })
+        };
+        let (on, off) = (set("on")?.asked, set("off")?.asked);
+        Ok(on == Asked::So && off == Asked::So && s.truth("shared") == false)
+    }),
     ("a password is neither read nor written", |s| {
         let refused = s.write("Secret", "x").err() == Some(Refusal::Secret);
         let look = s.hand.look()?;
@@ -223,6 +276,19 @@ fn from_behind(name: &'static str) {
             started.elapsed(),
             result.err(),
         );
+    }
+    if name == "swiftui" {
+        for (entry, end) in [
+            ("Never on", Some(Refusal::OffBehind)),
+            ("Clear tools", None),
+        ] {
+            let started = Instant::now();
+            let path = vec!["File".into(), entry.into()];
+            let result = sample.hand.act(&Act::Menu { path }).err();
+            let done = result == end && (end.is_some() || !sample.has("Saw"));
+            let task = format!("a command that wants the active app: {entry}");
+            tell(&task, done, started.elapsed(), result);
+        }
     }
     let mut looks: Vec<_> = (0..20).map(|_| sample.hand.look().unwrap()).collect();
     looks.sort_by_key(|l| l.took_ms);
