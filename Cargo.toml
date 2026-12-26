@@ -15,11 +15,12 @@ serde_json = "1"
 [target.'cfg(target_os = "macos")'.dependencies]
 libc = "0.2"
 objc2 = "0.6.5"
-objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSAccessibility", "NSApplication", "NSBezierPath", "NSColor", "NSEvent", "NSFont", "NSGraphics", "NSGraphicsContext", "NSResponder", "NSRunningApplication", "NSStringDrawing", "NSAttributedString", "NSView", "NSWindow", "NSWorkspace", "objc2-core-foundation", "libc", "objc2-core-graphics"] }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSAccessibility", "NSApplication", "NSColor", "NSEvent", "NSGraphics", "NSGraphicsContext", "NSResponder", "NSRunningApplication", "NSScreen", "NSView", "NSWindow", "NSWorkspace", "objc2-core-foundation", "libc", "objc2-core-graphics", "objc2-quartz-core"] }
 objc2-application-services = { version = "0.3.2", default-features = false, features = ["std", "HIServices", "AXUIElement", "AXError", "AXAttributeConstants", "AXValue", "AXValueConstants", "libc"] }
 objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFArray", "CFBase", "CFDictionary", "CFNumber", "CFString", "CFURL", "CFAttributedString", "CFCGTypes"] }
 objc2-core-graphics = { version = "0.3.2", default-features = false, features = ["std", "CGEvent", "CGEventSource", "CGEventTypes", "CGDirectDisplay", "CGError", "CGRemoteOperation", "CGWindow", "libc"] }
-objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSAttributedString", "NSBundle", "NSDate", "NSDictionary", "NSGeometry", "NSProcessInfo", "NSRunLoop", "NSString", "NSURL"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSArray", "NSBundle", "NSDate", "NSGeometry", "NSProcessInfo", "NSRunLoop", "NSString", "NSURL", "NSValue"] }
+objc2-quartz-core = { version = "0.3.2", default-features = false, features = ["std", "CABase", "CALayer", "CAShapeLayer", "CAGradientLayer", "CAAnimation", "CATransaction", "CAMediaTiming", "CAMediaTimingFunction", "CAFrameRateRange", "objc2-core-foundation", "objc2-core-graphics"] }
 
 [lints.rust]
 raw_borrows_via_references = "warn"

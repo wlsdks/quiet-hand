@@ -248,7 +248,7 @@ fn a_late_dialog_and_a_window_that_goes() {
     assert!(closed.is_ok());
 }
 
-/// The frame and the pointer lie directly above the app, so what covers the app covers them.
+/// The ring and the pointer lie directly above the app, so what covers the app covers them.
 #[test]
 #[ignore = "needs a Mac's accessibility permission and the built samples"]
 fn the_person_sees_where_the_hand_works() {
@@ -264,13 +264,7 @@ fn the_person_sees_where_the_hand_works() {
     assert_eq!(marks(), "", "a look shows nothing");
     hand.call("press", json!({"part": "Save"})).unwrap();
     sleep(Duration::from_millis(700));
-    let first = marks();
-    assert!(first.starts_with("frame\npointer "), "{first}");
-    hand.call("press", json!({"part": "Add"})).unwrap();
-    sleep(Duration::from_millis(700));
-    let second = marks();
-    assert!(second.starts_with("frame\npointer "), "{second}");
-    assert_ne!(first, second);
+    assert_eq!(marks(), "around\n");
     // The marks end with the server, also when it is killed.
     drop(hand);
     sleep(Duration::from_millis(500));

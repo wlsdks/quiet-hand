@@ -5,6 +5,7 @@ mod hand;
 mod keys;
 mod marks;
 mod menus;
+mod overlay;
 mod peek;
 mod picture;
 mod ways;

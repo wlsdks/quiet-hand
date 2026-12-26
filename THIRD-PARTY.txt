@@ -12,6 +12,7 @@ objc2-core-foundation 0.3.2, Zlib OR Apache-2.0 OR MIT, https://github.com/madsm
 objc2-core-graphics 0.3.2, Zlib OR Apache-2.0 OR MIT, https://github.com/madsmtm/objc2
 objc2-encode 4.1.0, MIT, https://github.com/madsmtm/objc2
 objc2-foundation 0.3.2, MIT, https://github.com/madsmtm/objc2
+objc2-quartz-core 0.3.2, Zlib OR Apache-2.0 OR MIT, https://github.com/madsmtm/objc2
 serde 1.0.230, MIT OR Apache-2.0, https://github.com/serde-rs/serde
 serde_core 1.0.230, MIT OR Apache-2.0, https://github.com/serde-rs/serde
 serde_json 1.0.157, MIT OR Apache-2.0, https://github.com/serde-rs/json
@@ -520,7 +521,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ------------------------------------------------------------------------------------------
-For objc2, objc2-app-kit, objc2-application-services, objc2-core-foundation, objc2-core-graphics, objc2-encode, objc2-foundation
+For objc2, objc2-app-kit, objc2-application-services, objc2-core-foundation, objc2-core-graphics, objc2-encode, objc2-foundation, objc2-quartz-core
 
 Copyright 2026 Mads Marquart
 

@@ -10,7 +10,7 @@ quiet-hand apps                                the apps that are open, by the na
 quiet-hand <pid>                               serve a script, one JSON request per line
 quiet-hand --version
 
---no-marks               no frame around the app that is worked, and no pointer
+--no-marks               no light around the app that is worked, and no pointer
 --may-borrow-the-front   an app may be in front for a moment, for a command that is off otherwise";
 
 #[cfg(target_os = "macos")]
