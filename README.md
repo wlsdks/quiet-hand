@@ -69,6 +69,8 @@ Now ask, in your own words:
 - **Nothing is open at the start.** An app you did not name is not even read, and the AI cannot add one.
 - **Some apps stay shut even if you name them**: terminals, code editors, System Settings, password stores, remote computers and AI apps.
   [The list](src/never.rs) cannot know every such app.
+- **An app like Blender asks for a second word.** It is made for something else and can run any code, so you name it with
+  `--app-that-runs-code "Blender"`: whoever presses it can do anything on your Mac.
 - **Passwords are neither read nor written.**
 - **It stops rather than guess**: when two buttons share a name, a dialog comes up that was not there before, or you go to the app yourself.
 - **You can read what it did** in `~/Library/Application Support/quiet-hand/acts.jsonl`. Of what it typed only the length is kept.

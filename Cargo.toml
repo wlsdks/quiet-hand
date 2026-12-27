@@ -1,6 +1,6 @@
 [package]
 name = "quiet-hand"
-version = "0.0.2"
+version = "0.0.3"
 edition = "2024"
 rust-version = "1.101"
 description = "Look at and press a Mac app from behind, without taking the person's mouse, keyboard or front window"

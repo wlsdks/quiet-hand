@@ -2,7 +2,7 @@
 
 use std::sync::OnceLock;
 
-use quiet_hand::{App, installed, never, running};
+use quiet_hand::{App, installed, never, running, runs_code};
 
 /// An app the person has named. Once it is known which one that is, no other app of the
 /// same name is taken for it.
@@ -10,6 +10,8 @@ use quiet_hand::{App, installed, never, running};
 struct Named {
     name: String,
     bundle_id: OnceLock<String>,
+    /// The person has said that it may be touched although it runs code.
+    may_run_code: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -22,6 +24,10 @@ pub enum Closed {
         named: Vec<String>,
     },
     Never {
+        name: String,
+    },
+    /// It runs code, and the person has not said that they know.
+    RunsCode {
         name: String,
     },
     NotRunning {
@@ -39,13 +45,35 @@ pub enum Closed {
     },
 }
 
+impl Named {
+    fn is_open(&self, bundle_id: &str, name: impl FnOnce() -> String) -> Result<(), Closed> {
+        if never(bundle_id) {
+            Err(Closed::Never { name: name() })
+        } else if runs_code(bundle_id) && !self.may_run_code {
+            Err(Closed::RunsCode { name: name() })
+        } else {
+            Ok(())
+        }
+    }
+}
+
 impl Allowed {
     pub fn new(names: Vec<String>) -> Self {
-        let named = |name| Named {
+        Self::default().and(names, false)
+    }
+
+    /// With these too, of which the person knows that they run code.
+    pub fn and_what_runs_code(self, names: Vec<String>) -> Self {
+        self.and(names, true)
+    }
+
+    fn and(mut self, names: Vec<String>, may_run_code: bool) -> Self {
+        self.0.extend(names.into_iter().map(|name| Named {
             name,
             bundle_id: OnceLock::new(),
-        };
-        Self(names.into_iter().map(named).collect())
+            may_run_code,
+        }));
+        self
     }
 
     /// Finds out which apps on this Mac are meant, before any other can take a name.
@@ -72,8 +100,7 @@ impl Allowed {
         let named = self.named(asked)?;
         let name = || named.name.clone();
         match named.bundle_id.get() {
-            Some(id) if never(id) => Err(Closed::Never { name: name() }),
-            Some(id) => Ok(id),
+            Some(id) => named.is_open(id, name).map(|()| id.as_str()),
             None => Err(Closed::NotFound { name: name() }),
         }
     }
@@ -98,9 +125,8 @@ impl Allowed {
             None => same(&app.bundle_id, &named.name) || same(&app.name, &named.name),
         };
         let mut found: Vec<App> = running.into_iter().filter(meant).collect();
-        if let Some(app) = found.iter().find(|a| never(&a.bundle_id)) {
-            let name = app.name.clone();
-            return Err(Closed::Never { name });
+        for app in &found {
+            named.is_open(&app.bundle_id, || app.name.clone())?;
         }
         match found.len() {
             0 => Err(Closed::NotRunning {
@@ -132,6 +158,10 @@ impl std::fmt::Display for Closed {
             Self::Never { name } => write!(
                 f,
                 "{name} is never touched: it runs commands, holds secrets or gives permissions"
+            ),
+            Self::RunsCode { name } => write!(
+                f,
+                "{name} can run any code, so whoever presses it can do anything on this Mac. It stays shut until the person, knowing that, starts this server with --app-that-runs-code \"{name}\""
             ),
             Self::NotRunning { name } => write!(f, "{name} is not running; open it with open_app"),
             Self::NotFound { name } => write!(
@@ -176,6 +206,17 @@ mod tests {
     fn a_terminal_stays_shut_even_if_named() {
         let closed =
             allowed(&["Terminal"]).among(None, vec![app("Terminal", "com.apple.Terminal")]);
+        assert!(matches!(closed, Err(Closed::Never { .. })));
+    }
+
+    #[test]
+    fn an_app_that_runs_code_opens_only_to_who_said_they_know() {
+        let blender = || vec![app("Blender", "org.blenderfoundation.blender")];
+        let closed = allowed(&["Blender"]).among(None, blender());
+        assert!(matches!(closed, Err(Closed::RunsCode { .. })));
+        let knows = |name: &str| Allowed::default().and_what_runs_code(vec![name.into()]);
+        assert!(knows("Blender").among(None, blender()).is_ok());
+        let closed = knows("Terminal").among(None, vec![app("Terminal", "com.apple.Terminal")]);
         assert!(matches!(closed, Err(Closed::Never { .. })));
     }
 

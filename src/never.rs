@@ -21,7 +21,6 @@ const NEVER: &[&str] = &[
     "dev.commandline.waveterm",
     "org.tabby",
     "org.python.",
-    "org.blenderfoundation.",
     // What runs scripts at the press of a key.
     "com.raycast.",
     "com.runningwithcrayons.alfred",
@@ -89,16 +88,30 @@ const NEVER: &[&str] = &[
     "jan.ai.",
 ];
 
+/// Apps for something else that run code all the same.
+const RUNS_CODE: &[&str] = &["org.blenderfoundation.", "org.gimp."];
+
+/// Whether this app is made for something else, as Blender is for 3D, and has a place in it that runs
+/// any code. Who presses there can do whatever the person can, so a program that builds on this
+/// crate says so before the person allows such an app. No app that is [`never`] pressed is one.
+pub fn runs_code(bundle_id: &str) -> bool {
+    starts_with_one_of(RUNS_CODE, bundle_id)
+}
+
 /// Whether this app stays shut, whatever the person or a model asks for. A program that
 /// builds on this crate asks first; [`Hand`](crate::Hand) itself presses what it is given.
 pub fn never(bundle_id: &str) -> bool {
+    starts_with_one_of(NEVER, bundle_id)
+}
+
+fn starts_with_one_of(starts: &[&str], bundle_id: &str) -> bool {
     let id = bundle_id.to_ascii_lowercase();
-    NEVER.iter().any(|n| id.starts_with(n))
+    starts.iter().any(|start| id.starts_with(start))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::never;
+    use super::{never, runs_code};
 
     #[test]
     fn terminals_editors_and_secrets_stay_shut() {
@@ -113,5 +126,14 @@ mod tests {
             assert!(never(id), "{id}");
         }
         assert!(!never("com.apple.Notes"));
+    }
+
+    #[test]
+    fn an_app_that_runs_code_beside_its_work_is_told_and_not_shut() {
+        for id in ["org.blenderfoundation.blender", "org.gimp.gimp-3.2"] {
+            assert!(runs_code(id) && !never(id), "{id}");
+        }
+        assert!(!runs_code("com.apple.Notes"));
+        assert!(!runs_code("org.python.IDLE"));
     }
 }
