@@ -2,7 +2,7 @@
 
 Versions are 0.0.x for now: any of them may change the interface.
 
-## 0.0.3 (not released)
+## 0.0.3 (2026-12-27)
 
 - Blender can be opened to an AI again. It can run any code, so it takes a word of its own, `--app-that-runs-code "Blender"`, and
   `--app` alone says why not. GIMP now takes that word too. `runs_code` tells it to a program that builds on this.
