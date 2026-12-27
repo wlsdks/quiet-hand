@@ -701,7 +701,13 @@ pub fn open_apps() -> String {
     let mut lines: Vec<String> = running_in_sight()
         .into_iter()
         .filter(|app| !quiet_hand::never(&app.bundle_id))
-        .map(|app| format!("{}  ({})", app.name, app.bundle_id))
+        .map(|app| {
+            let runs_code = match quiet_hand::runs_code(&app.bundle_id) {
+                true => "  can run any code: --app-that-runs-code",
+                false => "",
+            };
+            format!("{}  ({}){runs_code}", app.name, app.bundle_id)
+        })
         .collect();
     lines.sort();
     lines.dedup();

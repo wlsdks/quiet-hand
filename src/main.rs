@@ -10,6 +10,8 @@ quiet-hand apps                                the apps that are open, by the na
 quiet-hand <pid>                               serve a script, one JSON request per line
 quiet-hand --version
 
+--app-that-runs-code <name>   as --app, for an app such as Blender that can run any code: who presses
+                              it can do anything on this Mac
 --no-marks               no light around the app that is worked, and no pointer
 --may-borrow-the-front   an app may be in front for a moment, for a command that is off otherwise";
 
@@ -22,6 +24,7 @@ fn main() -> std::process::ExitCode {
     let mut borrow = false;
     let mut marks = true;
     let mut apps = Vec::new();
+    let mut that_run_code = Vec::new();
     let mut rest = Vec::new();
     let mut words = std::env::args().skip(1);
     while let Some(word) = words.next() {
@@ -31,6 +34,10 @@ fn main() -> std::process::ExitCode {
             "--app" => match words.next() {
                 Some(app) => apps.push(app),
                 None => return wrong("--app needs a name"),
+            },
+            "--app-that-runs-code" => match words.next() {
+                Some(app) => that_run_code.push(app),
+                None => return wrong("--app-that-runs-code needs a name"),
             },
             _ => rest.push(word),
         }
@@ -45,7 +52,9 @@ fn main() -> std::process::ExitCode {
             let (door, requests) = mcp::door(&halt);
             let closing = Arc::clone(&door);
             on_a_signal(move || closing.close());
-            let apps = Allowed::new(apps).pinned();
+            let apps = Allowed::new(apps)
+                .and_what_runs_code(that_run_code)
+                .pinned();
             let mut tools = tools::MacApps::new(apps, store, halt, borrow);
             if marks {
                 tools.show_marks();
