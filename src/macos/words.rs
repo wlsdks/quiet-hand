@@ -12,6 +12,8 @@ use super::{
     hand::{BETWEEN_LOOKS, QUIET_FOR},
     keys,
 };
+use objc2_application_services::AXError;
+
 use crate::{Key, Part, Refusal, model::NO_LETTER};
 
 pub fn takes_text(part: &Part) -> bool {
@@ -19,6 +21,14 @@ pub fn takes_text(part: &Part) -> bool {
         part.role.as_str(),
         "TextField" | "TextArea" | "ComboBox" | "SearchField"
     )
+}
+
+/// What the field holds afterwards tells whether it took the text.
+fn sent(result: Result<(), AXError>) -> Result<(), Refusal> {
+    match result.err().and_then(ax::never_sent) {
+        Some(refusal) => Err(refusal),
+        None => Ok(()),
+    }
 }
 
 /// Replaces the whole text.
@@ -30,7 +40,7 @@ pub fn write(part: &Part, element: &Element, text: &str, within: Duration) -> Re
     give_focus(element);
     let started = Instant::now();
     loop {
-        ax::set(element, "AXValue", &CFString::from_str(text)).map_err(ax::refusal)?;
+        sent(ax::set(element, "AXValue", &CFString::from_str(text)))?;
         let now = ax::value(element, "AXValue")
             .ok()
             .and_then(|v| ax::text(&v))
@@ -102,7 +112,11 @@ pub fn append(part: &Part, element: &Element, text: &str) -> Result<(), Refusal>
     };
     // The system counts as UTF-16 does.
     ax::mark(element, before.encode_utf16().count() as isize, 0).map_err(ax::refusal)?;
-    ax::set(element, "AXSelectedText", &CFString::from_str(text)).map_err(ax::refusal)?;
+    sent(ax::set(
+        element,
+        "AXSelectedText",
+        &CFString::from_str(text),
+    ))?;
     let started = Instant::now();
     loop {
         let now = now(element);

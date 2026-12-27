@@ -34,6 +34,20 @@ pub fn refusal(error: AXError) -> Refusal {
     }
 }
 
+/// Why nothing was done, where the error tells that for certain. Any other can come from
+/// an app that has done it and failed afterwards, or was gone with it.
+pub fn never_sent(error: AXError) -> Option<Refusal> {
+    let certain = matches!(
+        error,
+        AXError::APIDisabled
+            | AXError::ActionUnsupported
+            | AXError::AttributeUnsupported
+            | AXError::IllegalArgument
+            | AXError::NotImplemented
+    );
+    certain.then(|| refusal(error))
+}
+
 pub fn app(pid: i32) -> Element {
     unsafe { AXUIElement::new_application(pid) }
 }
@@ -137,6 +151,16 @@ pub fn set(element: &AXUIElement, name: &'static str, value: &CFType) -> Result<
         AXError::Success => Ok(()),
         error => Err(error),
     }
+}
+
+/// What the app says lies there, whatever covers its windows.
+pub fn lies_at(app: &AXUIElement, at: (f64, f64)) -> Option<Element> {
+    let mut found: *const AXUIElement = null();
+    let error = unsafe {
+        app.copy_element_at_position(at.0 as f32, at.1 as f32, NonNull::from(&mut found))
+    };
+    let found = NonNull::new(found.cast_mut())?;
+    (error == AXError::Success).then(|| unsafe { CFRetained::from_raw(found) })
 }
 
 /// The words that are marked.
