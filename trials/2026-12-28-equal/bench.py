@@ -2,7 +2,8 @@
 shuffled with a fixed seed. A run that is there already is not repeated. Stops between rounds when the budget would not hold another."""
 import json, os, re, plistlib, glob, random, subprocess, sys, threading, time, tempfile
 B = os.path.dirname(os.path.abspath(__file__)); SET = B + "/set"; OUT = sys.argv[1]; ROUNDS = int(sys.argv[2]); IDS = sys.argv[3].split(",") if len(sys.argv) > 3 else None
-TASKS = json.load(open(SET + "/tasks.json")); ARMS = ["quiet-hand", "cua-driver", "agent-desktop"]; LIMIT = 300; BUDGET = 80.0
+TASKS = json.load(open(SET + "/tasks.json")); ARMS = ["quiet-hand", "cua-driver", "agent-desktop"]; LIMIT = 300; BUDGET = 80.0 - 20.0  # what the void round has cost
+CALM = 1.5 * os.cpu_count()
 NAME = {"netnewswire": "NetNewsWire", "superproductivity": "Super Productivity", "kanri": "kanri", "sqlitebrowser": "DB Browser for SQLite"}
 CUA = B + "/tools/cua/cua-driver-rs-0.87.0-darwin-arm64/cua-driver"; QUIET = {"DO_NOT_TRACK": "1", "CUA_DRIVER_RS_TELEMETRY_ENABLED": "false", "CUA_TELEMETRY_ENABLED": "false"}
 def bundle(app):
@@ -23,8 +24,10 @@ def rows(): return [json.load(open(f)) for f in glob.glob(OUT + "/*.json")]
 def one(arm, t, r):
     key = f'{t["id"]}.{arm}.{r}'; log = f"{OUT}/{key}.jsonl"
     if os.path.exists(f"{OUT}/{key}.json"): return
+    while os.getloadavg()[0] > CALM and not os.path.exists(OUT + "/STOP"): time.sleep(5)  # a busy Mac fails the tools unevenly
+    if os.path.exists(OUT + "/STOP"): return
     f = subprocess.run([SET + "/fresh.sh", t["app"]], capture_output=True, text=True); pid = f.stdout.strip(); home = f'{SET}/run/{t["app"]}'
-    row = {"task": t["id"], "app": t["app"], "kind": t["kind"], "arm": arm, "round": r, "pid": pid, "start": time.time()}
+    row = {"task": t["id"], "app": t["app"], "kind": t["kind"], "arm": arm, "round": r, "pid": pid, "start": time.time(), "load": [os.getloadavg()[0]]}
     if not pid.isdigit():
         row["setup_fault"] = f.stderr[-300:]; json.dump(row, open(f"{OUT}/{key}.fault", "w")); print(key, "SETUP FAULT", f.stderr[-200:], flush=True); return
     room = tempfile.mkdtemp(prefix="room-", dir=B)
@@ -33,8 +36,11 @@ def one(arm, t, r):
     env = {k: v for k, v in os.environ.items() if not k.startswith("CLAUDE_CODE") and k != "CLAUDECODE"}; env["ENABLE_TOOL_SEARCH"] = "false"
     with open(log, "w") as f:
         p = subprocess.Popen(cmd, stdout=f, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, cwd=B + "/empty", env=env)
-        try: p.wait(LIMIT); row["timeout"] = False
-        except subprocess.TimeoutExpired: p.terminate(); p.wait(20); row["timeout"] = True
+        while p.poll() is None and time.time() - row["start"] < LIMIT:
+            try: p.wait(5)
+            except subprocess.TimeoutExpired: row["load"].append(os.getloadavg()[0])
+        row["timeout"] = p.poll() is None
+        if row["timeout"]: p.terminate(); p.wait(20)
     row["end"] = time.time(); row["seconds"] = round(row["end"] - row["start"], 1)
     calls, last, reads = [], "", []
     for l in open(log):

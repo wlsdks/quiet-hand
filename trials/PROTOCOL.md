@@ -52,3 +52,12 @@ itself, brought its load to 69. The order of the tools is shuffled, so that hits
 now on the load is written down every ten seconds. A run that reached the limit of 300 s while the load was over twice the number of cores is
 done again, and with it the same task and round of the other two tools; both results are published, and the later one counts. Times are told
 together with the load. The tasks done stay what counts first.
+
+**Round 1 was broken off at 15:55 and is void, for all tools.** On the overloaded Mac (load 40 to 84 on 18 cores) Cua Driver got no picture of
+the window in stretches of a few minutes, in several apps at once, and lost six runs in them; tried alone on a sample it got one each time. That is
+a fault of the set-up, and it favoured quiet-hand, which reads without pictures. What had been run is published with the rest, as void.
+
+It begins anew with the same tools, tasks and scoring, which nobody has read. New in the harness: a run starts only while the load is under 1.5 for
+each core, and the load is written down during every run. If it goes over 2 for each core within a run, that task and round is done again for all
+three tools. Nothing is built or tested on this Mac for quiet-hand meanwhile. This takes the place of the paragraph above. The void round's
+20 dollars count toward the budget.
