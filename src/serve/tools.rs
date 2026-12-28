@@ -515,7 +515,7 @@ fn told(report: &Report, whole: Option<String>) -> String {
         Outcome::Changed => "the app shows a change",
         Outcome::NothingChanged => "sent, and nothing visible changed",
         Outcome::Unknown => {
-            "the app did not tell whether it did it; it may have happened, so look before doing it again"
+            "the app did not tell whether it did it; it may have happened, so look before doing it again, and if the app cannot be seen now, ask the person to bring its window back instead of doing it again"
         }
     });
     if report.still_changing {

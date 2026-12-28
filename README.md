@@ -41,7 +41,7 @@ You need a Mac with Apple silicon and an AI app that takes MCP servers, such as 
 (Apple has not notarized it yet, so macOS warns about a copy from a browser):
 
 ```sh
-cargo install --locked --git https://github.com/wlsdks/quiet-hand --tag v0.0.4
+cargo install --locked --git https://github.com/wlsdks/quiet-hand --tag v0.0.5
 ```
 
 **2. Connect it, and name the apps it may use.** `quiet-hand apps` tells what yours are called.
@@ -96,7 +96,8 @@ three do nearly everything. [All figures, and what was missed](docs/measured.md)
 ## Not yet
 
 - **macOS only**, tried on macOS 27.3 with Apple silicon alone.
-- **No dragging and no drawing.** macOS follows the real pointer while something is dragged, so it could land in your own app. A window that is minimised or on another desktop was not tried.
+- **No dragging and no drawing.** macOS follows the real pointer while something is dragged, so it could land in your own app. A window on another desktop was not tried, and of one
+  that is minimised it often cannot tell what an act did. It says so then.
 - **A covered window of some apps moves a little**, so that a corner shows, because they stop drawing while covered. It goes back afterwards.
 - **Not measured yet**: how it feels while somebody types all the time.
 - **It is version 0.0.x.** It works, and its interface will still change.

@@ -454,6 +454,24 @@ fn an_app_that_answers_badly() {
     );
 }
 
+/// A page stands still in a minimised window. What an act did there is not known, and is not
+/// told as nothing: a model would do it again.
+#[test]
+#[ignore = "needs a Mac's accessibility permission and the built samples"]
+fn a_minimised_window_is_not_told_as_unchanged() {
+    let mut sample = Sample::start("electron");
+    sample.write("Name", "Hammer").unwrap();
+    let pid = sample.child.id().to_string();
+    let asked = Command::new("/bin/kill").args(["-USR2", &pid]).status();
+    assert!(asked.unwrap().success());
+    sleep(Duration::from_secs(1));
+    let told = sample.press("Add").unwrap();
+    assert!(sample.has("Hammer"));
+    let shows = told.change.new.iter().any(|p| p.name == "Remove Hammer");
+    assert!(shows || told.outcome == Outcome::Unknown, "{told:?}");
+    println!("minimised: {:?}, shows it: {shows}", told.outcome);
+}
+
 /// A native list tells all its rows, those out of sight too.
 #[test]
 #[ignore = "needs a Mac's accessibility permission and the built samples"]

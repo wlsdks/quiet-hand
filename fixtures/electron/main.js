@@ -6,4 +6,5 @@ app.whenReady().then(() => {
   const { width } = screen.getPrimaryDisplay().bounds;
   const win = new BrowserWindow({ show: false, x: width - 3, y: 100, width: 700, height: 600, webPreferences: { preload: __dirname + "/preload.js" } });
   win.loadFile(process.env.PAGE); win.showInactive();
+  process.on("SIGUSR2", () => win.minimize());
 });

@@ -587,7 +587,12 @@ impl Hand {
             }
         }
         let (mut report, after) = self.settle(&before);
-        if self.unsure.get() && report.outcome == Outcome::NothingChanged {
+        // A page nobody can see stands still: what it shows says nothing about the act.
+        let unseen = || {
+            after.as_ref().is_some_and(|look| look.covered)
+                || !peek::windows().iter().any(|w| w.owner == self.pid)
+        };
+        if report.outcome == Outcome::NothingChanged && (self.unsure.get() || unseen()) {
             report.outcome = Outcome::Unknown;
         }
         report.focus = after.as_ref().and_then(|after| {
