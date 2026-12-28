@@ -46,3 +46,9 @@ Fixed before the first run, in `2026-12-28-equal/frozen.sha256`: quiet-hand 0.0.
 other releases of this program are), agent-desktop 1.4.1, the harness, and by the checksum of its own list the tasks, start states and scoring. The tasks are published after the
 last run, so that nobody who works on quiet-hand has read them before. agent-desktop runs behind `guard.py`, which keeps it to the test app;
 the other two are kept to it by an option of their own. Cua Driver runs with `--pid`, which offers its `computer` tool alone.
+
+**Added at 15:46, during round 1**, with 27 runs seen as passed or missed and none looked into: other work on the same Mac, some of it on quiet-hand
+itself, brought its load to 69. The order of the tools is shuffled, so that hits all of them, but not evenly in each task. So from
+now on the load is written down every ten seconds. A run that reached the limit of 300 s while the load was over twice the number of cores is
+done again, and with it the same task and round of the other two tools; both results are published, and the later one counts. Times are told
+together with the load. The tasks done stay what counts first.
