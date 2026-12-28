@@ -366,6 +366,11 @@ impl Hand {
         self.after.as_ref()
     }
 
+    /// Takes a look for known, so that `wary` goes by it from here on.
+    pub fn reckon_with(&mut self, look: Look) {
+        self.after = Some(look);
+    }
+
     /// To be called when no act follows for a while: windows go back to their place, and
     /// the app learns that it is not the active one.
     pub fn rest(&mut self) {

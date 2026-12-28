@@ -20,7 +20,7 @@ mod weighty;
 #[cfg(all(target_os = "macos", feature = "hand"))]
 mod macos;
 
-pub use difference::{Change, difference};
+pub use difference::{Awaited, Change, awaited, difference, part_reads};
 pub use model::{Act, Asked, Key, Look, Outcome, Part, Refusal, Report, Target};
 pub use never::{never, runs_code};
 pub use text::{all_of, as_text, change_as_text, report_as_text};

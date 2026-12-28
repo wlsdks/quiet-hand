@@ -232,6 +232,72 @@ fn a_way_that_stops_is_learned_anew() {
     assert!(!log.contains("렌치") && !log.contains("줄자"), "{log}");
 }
 
+/// A whole plan goes in one call, through a dialog that comes late. It stops, with nothing
+/// pressed after it, as soon as the app does something else than was thought.
+#[test]
+#[ignore = "needs a Mac's accessibility permission and the built samples"]
+fn a_plan_goes_through_a_dialog_it_foresaw_and_no_other() {
+    let room = Room::new("plan");
+    let plan = |then: &str| {
+        json!({"acts": [
+            {"act": "set", "part": "Name", "to": "Wrench"},
+            {"act": "press", "part": "Add", "then": "Remove Wrench"},
+            {"act": "press", "part": "Cancel", "if": "Remove every tool?"},
+            {"act": "press", "part": "Remove all", "then": then},
+            {"act": "press", "part": "Remove", "then": "Remove all"},
+            {"act": "press", "part": "Save", "then": "Saved 0"}]})
+    };
+    let ask = "$(\"ask\").onclick = () => $(\"sure\").showModal();";
+    let late = "$(\"ask\").onclick = () => { $(\"note\").textContent = \"Working\"; \
+         setTimeout(() => $(\"sure\").showModal(), 900); };";
+    let mut hand = Server::start(&room, &["com.github.Electron"]);
+
+    let app = room.app(&[(ask, late)]);
+    hand.wait_for("Remove all");
+    let started = Instant::now();
+    let told = hand.call("acts", plan("Remove every tool?")).unwrap();
+    println!("{told}\nsix acts: {} ms", started.elapsed().as_millis());
+    assert!(told.contains("press left out"), "{told}");
+    assert!(told.contains("as thought, it shows \"Saved 0\""), "{told}");
+    assert_eq!(room.saved().len(), 0);
+    drop(app);
+
+    // The same plan, but the dialog asks something else.
+    let app = room.app(&[(ask, late), ("Remove every tool?", "Erase the disk?")]);
+    hand.wait_for("Remove all");
+    let told = hand.call("acts", plan("Remove every tool?")).unwrap();
+    println!("{told}");
+    assert!(told.contains("something else came up"), "{told}");
+    assert!(
+        told.contains("Erase the disk?") && told.contains("2 acts not done"),
+        "{told}"
+    );
+    // Nothing went on: the dialog still stands there and the tools are still in the list.
+    let look = hand.call("look", json!({})).unwrap();
+    assert!(look.contains("Erase the disk?"), "{look}");
+    hand.call("press", json!({"part": "Cancel"})).unwrap();
+    assert!(
+        hand.call("look", json!({}))
+            .unwrap()
+            .contains("Remove Wrench")
+    );
+
+    // What was there before proves nothing, and a text that never comes ends it.
+    for text in ["Tools", "Never shown"] {
+        let row = json!({"acts": [
+            {"act": "press", "part": "Count me", "then": text}, {"act": "press", "part": "Save"}]});
+        // The button bears its count from the second time on.
+        let row: Value = match text {
+            "Tools" => row,
+            _ => serde_json::from_str(&row.to_string().replace("Count me", "Counted 1")).unwrap(),
+        };
+        let told = hand.call("acts", row).unwrap();
+        println!("{told}");
+        assert!(told.contains("1 acts not done"), "{told}");
+    }
+    drop(app);
+}
+
 /// A dialog can be late: the page says "Working" at once and asks a moment later. A row of
 /// acts must not press into it. Then an act takes the app's only window away, and that
 /// is told as done.
