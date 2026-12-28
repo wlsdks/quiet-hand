@@ -257,6 +257,14 @@ fn a_plan_goes_through_a_dialog_it_foresaw_and_no_other() {
     let started = Instant::now();
     let told = hand.call("acts", plan("Remove every tool?")).unwrap();
     println!("{told}\nsix acts: {} ms", started.elapsed().as_millis());
+    // What the dialog brought is told to the next session, but not what was typed.
+    drop(hand);
+    let map = fs::read_to_string(room.0.join("maps/com.github.electron.json")).unwrap();
+    assert!(!map.contains("Wrench"), "{map}");
+    let mut hand = Server::start(&room, &["com.github.Electron"]);
+    let look = hand.call("look", json!({})).unwrap();
+    let known = "press Button \"Remove all\" brings Button \"Cancel\", Button \"Remove\"";
+    assert!(look.contains(known), "{look}");
     assert!(told.contains("press left out"), "{told}");
     assert!(told.contains("as thought, it shows \"Saved 0\""), "{told}");
     assert_eq!(room.saved().len(), 0);

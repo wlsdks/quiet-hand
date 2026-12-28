@@ -12,6 +12,8 @@ use std::{
 use quiet_hand::{Act, Way, Went};
 use serde_json::{Value, json};
 
+use super::map::Map;
+
 const LONGEST_NAME: usize = 60;
 const LONGEST_LOG: u64 = 1_000_000;
 
@@ -30,7 +32,7 @@ impl Store {
     }
 
     pub fn at(root: PathBuf) -> io::Result<Self> {
-        for folder in [root.join("ways"), root.join("ways/before")] {
+        for folder in ["ways", "ways/before", "maps"].map(|f| root.join(f)) {
             fs::DirBuilder::new()
                 .recursive(true)
                 .mode(0o700)
@@ -67,6 +69,31 @@ impl Store {
             ));
         }
         Ok(self.0.join(folder).join(format!("{name}.json")))
+    }
+
+    fn map_file(&self, bundle_id: &str) -> PathBuf {
+        self.0.join(format!("maps/{}.json", plain_id(bundle_id)))
+    }
+
+    /// An empty one if there is none, or none that can be read: it is learned anew.
+    pub fn map(&self, bundle_id: &str) -> Map {
+        let text = fs::read_to_string(self.map_file(bundle_id));
+        text.ok()
+            .and_then(|t| serde_json::from_str(&t).ok())
+            .unwrap_or_default()
+    }
+
+    /// Nothing depends on it, so a full disk stops no work.
+    pub fn keep_map(&self, bundle_id: &str, map: &Map) {
+        let file = self.map_file(bundle_id);
+        let new = file.with_extension("new");
+        let text = serde_json::to_string_pretty(map).unwrap_or_default();
+        if own_file(&new)
+            .and_then(|mut out| out.write_all(text.as_bytes()))
+            .is_ok()
+        {
+            let _ = fs::rename(new, file);
+        }
     }
 
     /// Keeps a way. One of the same name moves aside, for the case that the new one is
@@ -160,8 +187,7 @@ impl Store {
     /// The turn on one app, for as long as the file is held; it ends with the program too.
     /// `None` if another AI session has it: two hands would undo what the other sees.
     pub fn turn(&self, bundle_id: &str) -> io::Result<Option<fs::File>> {
-        let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '.');
-        let id = bundle_id.replace(|c| !plain(c), "_").to_lowercase();
+        let id = plain_id(bundle_id);
         let file = OpenOptions::new()
             .write(true)
             .create(true)
@@ -227,6 +253,11 @@ fn hide(told: &mut Value, typed: &[String]) {
             .for_each(|(_, v)| hide(v, typed)),
         _ => {}
     }
+}
+
+fn plain_id(bundle_id: &str) -> String {
+    let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '.');
+    bundle_id.replace(|c| !plain(c), "_").to_lowercase()
 }
 
 fn own_file(file: &Path) -> io::Result<fs::File> {

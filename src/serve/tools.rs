@@ -23,6 +23,7 @@ use serde_json::{Value, json};
 
 use super::{
     allowed::{Allowed, Closed},
+    map::{self, Map},
     mcp::{Answer, Tools},
     store::Store,
 };
@@ -35,8 +36,8 @@ const LONGEST_SIDE: &str = "1400";
 /// The AI app reads them all each time it is started.
 const MOST_WAYS_TOLD: usize = 40;
 /// The acts that can go together. A point of a picture needs a picture before it.
-const TOGETHER: [&str; 10] = [
-    "press", "set", "append", "mark", "menu", "offer", "key", "scroll", "select", "drag",
+const TOGETHER: [&str; 11] = [
+    "press", "menu_of", "set", "append", "mark", "menu", "offer", "key", "scroll", "select", "drag",
 ];
 /// So many parts that came and went are another page.
 const ANOTHER_PAGE: usize = 12;
@@ -67,6 +68,12 @@ struct AtWork {
     seen: Option<(Pictured, f64)>,
     /// The text that was read in it.
     read: Vec<Written>,
+    /// What presses in this app have brought before.
+    map: Map,
+    /// Whether this session has been told of it.
+    map_told: bool,
+    /// The last act, as the map knows it.
+    did: Option<String>,
 }
 
 pub struct MacApps {
@@ -173,7 +180,7 @@ impl MacApps {
             self.at_work.retain(|_, w| w.app.bundle_id != app.bundle_id);
             let (turn, seen, read) = (None, None, Vec::new());
             #[rustfmt::skip]
-            self.at_work.insert(pid, AtWork { app, hand, turn, seen, read });
+            self.at_work.insert(pid, AtWork { map: self.store.map(&app.bundle_id), map_told: false, did: None, app, hand, turn, seen, read });
         }
         let at_work = self.at_work.get_mut(&pid).ok_or("the app is gone")?;
         if at_work.turn.is_none() {
@@ -192,7 +199,15 @@ impl MacApps {
 
     fn look(&mut self, asked: Option<&str>, said: &Value) -> Result<Answer, String> {
         let find = said["find"].as_str().filter(|f| !f.trim().is_empty());
-        let mut look = self.hand(asked)?.hand.look().map_err(|r| in_words(&r))?;
+        let at_work = self.hand(asked)?;
+        let mut look = at_work.hand.look().map_err(|r| in_words(&r))?;
+        let known = at_work.map.told(&look).filter(|_| !at_work.map_told);
+        at_work.map_told |= known.is_some();
+        let known = known.map(|k| {
+            format!(
+                "\nknown from earlier work in this app, and good to count on in \"then\":\n{k}\n"
+            )
+        });
         if let Some(find) = find {
             look = only_about(&look, find);
         }
@@ -203,7 +218,7 @@ impl MacApps {
             } else if text.is_empty() {
                 "(nothing to see)".into()
             } else {
-                text
+                text + &known.unwrap_or_default()
             },
         ))
     }
@@ -366,6 +381,16 @@ impl MacApps {
         Ok((format!("{told}\n{came}"), as_thought))
     }
 
+    /// Changes the map of the app and keeps it, if there is anything new.
+    /// The app may be gone by now, so it is not asked for.
+    fn learn(&mut self, pid: i32, how: impl FnOnce(&mut Map, &[String]) -> bool) {
+        if let Some(at_work) = self.at_work.get_mut(&pid)
+            && how(&mut at_work.map, &self.typed)
+        {
+            self.store.keep_map(&at_work.app.bundle_id, &at_work.map);
+        }
+    }
+
     /// Looks until an act has brought what it was to bring.
     fn await_text(
         &mut self,
@@ -374,7 +399,9 @@ impl MacApps {
         text: &str,
     ) -> Result<(String, bool), String> {
         let halt = Arc::clone(&self.halt);
-        let hand = &mut self.hand(asked)?.hand;
+        let at_work = self.hand(asked)?;
+        let (did, pid) = (at_work.did.take(), at_work.app.pid);
+        let hand = &mut at_work.hand;
         let started = Instant::now();
         let mut last: Option<(Look, Instant)> = None;
         loop {
@@ -394,7 +421,13 @@ impl MacApps {
                         _ => None,
                     };
                     if stands == Awaited::Here && since.is_some() {
+                        let change = difference(before, &now);
+                        let focus = now.parts.iter().rfind(|p| p.focused).map(|p| p.id);
                         hand.reckon_with(now);
+                        // It may have come long after the act was over.
+                        if let Some(did) = did.filter(|_| change.takes_over(focus)) {
+                            self.learn(pid, |map, typed| map.learn(&did, &change, typed));
+                        }
                         return Ok((format!("as thought, it shows {text:?}"), true));
                     }
                     let change = difference(before, &now);
@@ -407,6 +440,9 @@ impl MacApps {
                     }
                     if late {
                         let there = now.parts.iter().any(|p| part_reads(p, text));
+                        if let Some(did) = did.filter(|_| !there) {
+                            self.learn(pid, |map, _| map.forget(&did));
+                        }
                         let told = match there {
                             true if stands == Awaited::Here => {
                                 format!("it shows {text:?}, and is still changing")
@@ -463,6 +499,17 @@ impl MacApps {
         said["act"] = name.into();
         let act: Act = serde_json::from_value(said).map_err(|e| e.to_string())?;
         at_work.hand.wary = in_a_row;
+        let menu_of = match &act {
+            Act::MenuOf { part, path } if path.is_empty() => {
+                let look = at_work.hand.look().map_err(|r| in_words(&r))?;
+                let meant = |p: &&Part| match part {
+                    Target::Id(id) => p.id == *id,
+                    Target::Named { name, .. } => p.name == *name,
+                };
+                look.parts.iter().find(meant).map(map::of)
+            }
+            _ => None,
+        };
         let done = at_work.hand.act(&act);
         let whole = done.as_ref().ok().and_then(|report| {
             let look = at_work.hand.shown()?;
@@ -470,9 +517,36 @@ impl MacApps {
         });
         let step = at_work.hand.steps().last().map_or(0, |(n, _)| *n);
         let part = at_work.hand.last_part();
-        let app = at_work.app.bundle_id.clone();
+        let (app, pid) = (at_work.app.bundle_id.clone(), at_work.app.pid);
+        at_work.did = None;
+        let did = match &act {
+            // A row is the person's, and another one next time.
+            Act::Press { .. } => (part.as_ref())
+                .filter(|p| {
+                    p.starts_with("Button ") || p.starts_with("MenuItem ") || p.starts_with("Tab ")
+                })
+                .map(|p| format!("press {p}")),
+            Act::Menu { path } => Some(format!("menu {path:?}")),
+            _ => None,
+        };
         if let Some(text) = json!(act)["to"].as_str().or(json!(act)["text"].as_str()) {
             self.typed_was(text);
+        }
+        match (&done, did, menu_of) {
+            (Ok(report), Some(did), _) => {
+                let focus = report.focus.as_ref().map(|p| p.id);
+                let came_up = report.change.takes_over(focus);
+                self.learn(pid, |map, typed| {
+                    came_up && map.learn(&did, &report.change, typed)
+                });
+                if let Some(at_work) = self.at_work.get_mut(&pid) {
+                    at_work.did = Some(did);
+                }
+            }
+            (Err(Refusal::NoSuchOption { options, .. }), _, Some(of)) => {
+                self.learn(pid, |map, typed| map.learn_menu(&of, options, typed));
+            }
+            _ => {}
         }
         let outcome = match &done {
             Ok(report) => json!(report.outcome),
