@@ -93,16 +93,17 @@ What it cannot do is keep an AI from being talked into something by a text insid
 
 ## Next to other tools
 
-The same new tasks for all, on apps none was made for, always from behind. Written and scored by somebody who had seen none of the tools.
+The same tasks and the same three rounds for each, on apps none was made for, always from behind. Written and scored by somebody who had
+seen none of the tools.
 
-| NetNewsWire, Super Productivity, Kanri, DB Browser | quiet-hand | Cua Driver 0.86.0 | agent-desktop 1.4.1 |
+| FSNotes, Yaak, Actual (2026-12-26) | quiet-hand, an earlier version | Cua Driver 0.86.0 | agent-desktop 1.4.1 |
 |---|---|---|---|
-| Tasks done | 45 of 48 | 14 of 16 | 9 of 16 |
-| Time, median | **19 s** | 32 s | 59 s |
-| Cost of the model, one run | **$0.10** | $0.19 | $0.61 |
+| Tasks done | 39 of 45 | 37 of 45 | 32 of 45 |
+| Time, median | 20 s | 32 s | 37 s |
+| Cost of the model, one run | $0.11 | $0.19 | $0.43 |
 
-The lead over Cua Driver is in time and cost, not in tasks done: one round of 16 is too little to tell. If the app may come to the front, all
-three do nearly everything. [All figures, and what was missed](docs/measured.md).
+**That shows no lead over Cua Driver in tasks done**, only in time and cost. If the app may come to the front, all three do nearly
+everything. A new comparison by [rules fixed beforehand](trials/PROTOCOL.md) is under way. [All figures, and what was missed](docs/measured.md).
 
 ## Not yet
 

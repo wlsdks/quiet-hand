@@ -14,10 +14,13 @@ it was not made for, with tasks and scoring fixed beforehand by somebody who had
 
 | New tasks done from behind | quiet-hand | Cua Driver 0.86.0 | agent-desktop 1.4.1 |
 |---|---|---|---|
-| NetNewsWire, Super Productivity, Kanri, DB Browser ([trial](../trials/2026-12-26-second-unseen-apps.md)) | 45 of 48 | 14 of 16 | 9 of 16 |
+| NetNewsWire, Super Productivity, Kanri, DB Browser ([trial](../trials/2026-12-26-second-unseen-apps.md)) | 15 of 16 | 14 of 16 | 9 of 16 |
 | FSNotes, Yaak, Actual, an earlier version ([trial](../trials/2026-12-26-unseen-apps.md)) | 39 of 45 | 37 of 45 | 32 of 45 |
 | Median time, model cost of one run, first row | 19 s, $0.10 | 32 s, $0.19 | 59 s, $0.61 |
 | Said done and was not, first row | 0 | 0 | 0 |
+
+The first row is one round for each. quiet-hand alone did two more, 15 of 16 both times; an earlier text here set its 45 of 48 beside
+one round of the others, which was no fair table. How it is done from now on stands in [the rules](../trials/PROTOCOL.md).
 
 **The same again without a model**: 39 of 42 goes of 14 ways reached the goal, median 2.0 s ([trial](../trials/2026-12-27-first-release.md)). An earlier version did 39 of 39 on 13 ways, median 2.5 s
 ([trial](../trials/2026-12-27-ways.md)). These tasks were known by then.
