@@ -2,7 +2,6 @@
 
 pub mod allowed;
 pub mod lines;
-pub mod map;
 pub mod mcp;
 pub mod store;
 pub mod tools;
