@@ -493,7 +493,7 @@ pub(crate) fn keep(
         let (at, one) = at
             .and_then(|at| Some((at, done.get(at)?)))
             .ok_or(Stop::NoSuchStep { step })?;
-        if matches!(one.step.act, Act::PressAt { .. }) {
+        if matches!(one.step.act, Act::PressAt { .. } | Act::DragAt { .. }) {
             return Err(Stop::OnlyAPoint { step });
         }
         if !one.tellable {
@@ -718,7 +718,12 @@ pub(crate) fn aimed(act: &Act, id: Option<u32>) -> Act {
         | Act::Offer { part, .. }
         | Act::Scroll { part }
         | Act::Choose { part, .. } => Some(part),
-        Act::PressAt { .. } | Act::Key { .. } | Act::Menu { .. } => None,
+        Act::PressAt { .. }
+        | Act::DragAt { .. }
+        | Act::Drag { .. }
+        | Act::Select { .. }
+        | Act::Key { .. }
+        | Act::Menu { .. } => None,
     };
     if let (Some(part), Some(id)) = (part, id) {
         *part = Target::Id(id);

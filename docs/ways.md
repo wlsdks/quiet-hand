@@ -32,7 +32,7 @@ println!("{went}");                                               // "all 2 step
   The new one is kept only with a proof, like the first; the one before moves to `ways/before`.
 - **`Reached` needs a proof**: something the app shows at the end and did not show before the first step. Without it the
   answer is `NotProven`. If the proof is there already, nothing is done (`AlreadySo`).
-- **What cannot be checked is not kept**: a point of a picture (`press_at`), one of several parts that read alike, a step
+- **What cannot be checked is not kept**: a point of a picture (`press_at`, `drag_at`), one of several parts that read alike, a step
   whose end the app did not tell, a step that needs one that was left out.
 - A way is a small JSON file with the texts of the app and the values you gave; keep it as private as they are. It holds no
   password, because none is read or written. Go only ways you trust: a way presses what it says.

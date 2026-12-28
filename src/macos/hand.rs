@@ -15,7 +15,7 @@ use objc2_application_services::AXError;
 use super::{
     awake::{self, Awake},
     ax::{self, Element, Names},
-    keys,
+    dates, keys,
     marks::{self, Doing},
     peek,
     picture::foremost_window,
@@ -500,6 +500,9 @@ impl Hand {
         let mut blind = false;
         let mut meant = None;
         let mut scrolled_to = None;
+        let mut chosen = None;
+        // It means a second part, which a way could not find again.
+        let mut several = false;
         match act {
             Act::Press { part } => {
                 let (part, element) = self.find(&before, part, can_be_pressed)?;
@@ -514,6 +517,30 @@ impl Hand {
                 let at = (window.frame.x + x, window.frame.y + y);
                 self.mark_at(Some(at));
                 self.click(at, if *twice { 2 } else { 1 })?;
+            }
+            Act::Drag { part, onto } => {
+                let (part, element) = self.find_any(&before, part)?;
+                let (_, there) = self.find_any(&before, onto)?;
+                self.mark(Some(&element));
+                meant = Some(part.id);
+                let middle = |e: &Element| {
+                    let (x, y, w, h) = ax::frame(e).ok_or(Refusal::CannotPress)?;
+                    Ok((x + w / 2.0, y + h / 2.0))
+                };
+                self.drag(middle(&element)?, middle(&there)?)?;
+                several = true;
+            }
+            Act::DragAt { x, y, to_x, to_y } => {
+                let window = foremost_window(self.pid).ok_or(Refusal::NoSuchPart)?;
+                let on_screen = |x: &f64, y: &f64| (window.frame.x + x, window.frame.y + y);
+                self.mark_at(Some(on_screen(x, y)));
+                self.drag(on_screen(x, y), on_screen(to_x, to_y))?;
+            }
+            Act::Select { parts } => {
+                let found = parts.iter().map(|p| Ok(self.find_any(&before, p)?.1));
+                let found: Vec<Element> = found.collect::<Result<_, Refusal>>()?;
+                self.mark(found.first());
+                chosen = Some(self.select(&found)?);
             }
             Act::Write { part, text } => {
                 let (part, element) = self.find(&before, part, words::takes_text)?;
@@ -608,6 +635,14 @@ impl Hand {
             }
             (Some(aim), Some(after)) => aim.met_by(after),
             (Some(_), None) => Asked::Unknown,
+            (None, _) if let Some((list, rows)) = &chosen => {
+                match ax::value(list, "AXSelectedRows").map(|v| ax::elements(&v)) {
+                    Ok(now) if now.len() == rows.len() && rows.iter().all(|r| now.contains(r)) => {
+                        Asked::So
+                    }
+                    _ => Asked::Unknown,
+                }
+            }
             (None, _) if let Some(part) = &scrolled_to => match reach::in_sight(part) {
                 true => Asked::So,
                 false => Asked::Unknown,
@@ -617,6 +652,7 @@ impl Hand {
         };
         report.came_forward = self.came_forward;
         report.took_ms = started.elapsed().as_millis() as u64;
+        let meant = meant.filter(|_| !several);
         self.note(act, meant, before, &report, after.as_ref());
         self.after = after;
         Ok(report)
@@ -804,7 +840,8 @@ impl Hand {
         to: &str,
     ) -> Result<(Part, Element), Refusal> {
         let chosen = |p: &Part| is_a_switch(&p.role) || p.role == "PopUpButton";
-        let can = |p: &Part| words::takes_text(p) || is_a_number(&p.role) || chosen(p);
+        let can =
+            |p: &Part| words::takes_text(p) || is_a_number(&p.role) || is_a_date(p) || chosen(p);
         let found = match self.find(look, target, can) {
             Ok(found) => found,
             Err(Refusal::Ambiguous { ids }) => {
@@ -857,6 +894,9 @@ impl Hand {
         }
         if part.role == "PopUpButton" {
             return self.choose(before, part, element, to);
+        }
+        if is_a_date(part) {
+            return self.set_date(element, to);
         }
         if is_a_number(&part.role) {
             return self.set_number(part, element, to);
@@ -1066,7 +1106,8 @@ impl Aim {
             return Asked::Unknown;
         };
         let (is, end) = (now.trim_end(), self.end.trim_end());
-        let same = is_a_number(&self.part.role) && same_number(is, end);
+        let same = is_a_number(&self.part.role) && same_number(is, end)
+            || is_a_date(&self.part) && dates::holds(is, end);
         if same || is == end || self.behind && is.ends_with(end) {
             Asked::So
         } else {
@@ -1112,6 +1153,10 @@ pub fn wake(pid: i32) {
 
 fn ask_for_the_page(app: &Element) -> Result<(), AXError> {
     ax::set_true(app, "AXManualAccessibility")
+}
+
+fn is_a_date(part: &Part) -> bool {
+    part.role == "DateTimeArea"
 }
 
 fn is_a_row(role: &str) -> bool {

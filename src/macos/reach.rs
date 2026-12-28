@@ -3,12 +3,14 @@
 
 use std::{thread::sleep, time::Instant};
 
-use objc2_core_foundation::CFString;
+use objc2_core_foundation::{CFDate, CFString};
 
 use super::{
+    awake,
     ax::{self, Element},
+    dates,
     hand::{ANSWER_WITHIN, BETWEEN_LOOKS, Hand, QUIET_FOR},
-    words,
+    peek, words,
 };
 use crate::{Part, Refusal, model::same_number};
 
@@ -17,6 +19,69 @@ const MOST_STEPS_OUT: usize = 64;
 const MOST_STEPS: usize = 200;
 
 impl Hand {
+    /// Between two points of the screen in one window of the app.
+    pub(super) fn drag(&mut self, from: (f64, f64), to: (f64, f64)) -> Result<(), Refusal> {
+        let windows = peek::windows().into_iter();
+        let window = windows
+            .filter(|w| w.owner == self.pid)
+            .find(|w| w.frame.holds(from));
+        let window = window.filter(|w| w.frame.holds(to));
+        let window = window.ok_or(Refusal::CannotPress)?;
+        let inner = |(x, y): (f64, f64)| (x - window.frame.x, y - window.frame.y);
+        self.last_word()?;
+        let number = window.number as isize;
+        match self.awake(|hand| awake::drag(hand.pid, number, inner(from), inner(to))) {
+            true => Ok(()),
+            false => Err(Refusal::WouldLand),
+        }
+    }
+
+    /// What is asked for may be a text in a row.
+    pub(super) fn select(&mut self, parts: &[Element]) -> Result<(Element, Vec<Element>), Refusal> {
+        let mut rows = Vec::new();
+        let mut lists = Vec::new();
+        for part in parts {
+            let is_a_row = |e: &Element| ax::role(e) == "Row";
+            let mut here = Some(part.clone());
+            for _ in 0..MOST_STEPS_OUT {
+                match here {
+                    Some(one) if !is_a_row(&one) => here = ax::around(&one).map(|(o, _)| o),
+                    _ => break,
+                }
+            }
+            let row = here.ok_or(Refusal::CannotSelect)?;
+            let (list, _) = ax::around(&row).ok_or(Refusal::CannotSelect)?;
+            if !rows.contains(&row) {
+                rows.push(row);
+            }
+            if !lists.contains(&list) {
+                lists.push(list);
+            }
+        }
+        let (Some(list), true) = (lists.pop(), lists.is_empty()) else {
+            return Err(Refusal::CannotSelect);
+        };
+        if !ax::settable(&list, "AXSelectedRows") {
+            return Err(Refusal::CannotSelect);
+        }
+        self.last_word()?;
+        self.sent(ax::select_all(&list, &rows))?;
+        Ok((list, rows))
+    }
+
+    pub(super) fn set_date(&mut self, element: &Element, to: &str) -> Result<(), Refusal> {
+        let now = ax::value(element, "AXValue").ok();
+        let now = now.and_then(|v| Some(v.downcast_ref::<CFDate>()?.absolute_time()));
+        let now = now.ok_or(Refusal::CannotWrite)?;
+        let goal = dates::meant(to, now).ok_or_else(|| {
+            Refusal::only(vec![
+                "a date such as 2026-12-28, 17:30 or 2026-12-28 17:30".into(),
+            ])
+        })?;
+        self.last_word()?;
+        self.sent(ax::set_date(element, goal))
+    }
+
     pub(super) fn scroll_to(&mut self, part: &Element) -> Result<(), Refusal> {
         if ax::actions(part).iter().any(|a| a == "AXScrollToVisible") {
             self.last_word()?;

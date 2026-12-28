@@ -46,7 +46,7 @@ curl -fsSL https://raw.githubusercontent.com/wlsdks/quiet-hand/main/install.sh |
 Or build it yourself with [Rust](https://rustup.rs):
 
 ```sh
-cargo install --locked --git https://github.com/wlsdks/quiet-hand --tag v0.0.6
+cargo install --locked --git https://github.com/wlsdks/quiet-hand --tag v0.0.7
 ```
 
 **2. Connect it, and name the apps it may use.** `quiet-hand apps` tells what yours are called.
@@ -101,8 +101,8 @@ three do nearly everything. [All figures, and what was missed](docs/measured.md)
 ## Not yet
 
 - **macOS only**, tried on macOS 27.3 with Apple silicon alone.
-- **No dragging and no drawing.** macOS follows the real pointer while something is dragged, so it could land in your own app. A window on another desktop was not tried, and of one
-  that is minimised it often cannot tell what an act did. It says so then.
+- **Dragging works only where the app does it itself**, as many boards and drawings do. Where an app begins a drag of the system, it
+  could land in your own app, so it is called off. A window on another desktop was not tried, and of one that is minimised it often cannot tell what an act did. It says so then.
 - **A covered window of some apps moves a little**, so that a corner shows, because they stop drawing while covered. It goes back afterwards.
 - **Not measured yet**: how it feels while somebody types all the time.
 - **It is version 0.0.x.** It works, and its interface will still change.

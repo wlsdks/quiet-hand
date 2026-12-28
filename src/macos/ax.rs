@@ -12,8 +12,8 @@ use objc2_application_services::{
     AXValueType,
 };
 use objc2_core_foundation::{
-    CFArray, CFAttributedString, CFBoolean, CFDictionary, CFNumber, CFRange, CFRetained, CFString,
-    CFType, CFURL, CGPoint, CGSize, Type,
+    CFArray, CFAttributedString, CFBoolean, CFDate, CFDictionary, CFNumber, CFRange, CFRetained,
+    CFString, CFType, CFURL, CGPoint, CGSize, Type,
 };
 
 use objc2_core_graphics::{CGWindowListCopyWindowInfo, CGWindowListOption};
@@ -212,6 +212,22 @@ pub fn move_to(window: &AXUIElement, (x, y): (f64, f64)) -> Result<(), AXError> 
     set(window, "AXPosition", &made)
 }
 
+/// Selects these rows of a list and no others.
+pub fn select_all(list: &AXUIElement, rows: &[Element]) -> Result<(), AXError> {
+    set(
+        list,
+        "AXSelectedRows",
+        &CFArray::from_retained_objects(rows),
+    )?;
+    let _ = set_true(list, "AXFocused");
+    Ok(())
+}
+
+pub fn set_date(element: &AXUIElement, to: f64) -> Result<(), AXError> {
+    let date = CFDate::new(None, to).ok_or(AXError::Failure)?;
+    set(element, "AXValue", &date)
+}
+
 /// Selects a row as a click does: the list gets the focus too, for many
 /// commands ask which list has it.
 pub fn select(row: &AXUIElement) -> Result<(), AXError> {
@@ -318,6 +334,8 @@ pub fn text(value: &CFType) -> Option<String> {
         s.string().map(|s| s.to_string())
     } else if let Some(b) = value.downcast_ref::<CFBoolean>() {
         Some(if b.as_bool() { "on" } else { "off" }.into())
+    } else if let Some(d) = value.downcast_ref::<CFDate>() {
+        super::dates::told(d.absolute_time())
     } else if let Some(n) = value.downcast_ref::<CFNumber>() {
         n.as_f64().map(|n| n.to_string())
     } else {
