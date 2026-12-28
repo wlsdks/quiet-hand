@@ -20,7 +20,7 @@
 - **It does not write over what it cannot read.** A note with drawn boxes or pictures is not replaced as a whole.
 - **Passwords stay unread.** The value of a password field is never asked for, and nothing is written into one.
 - **Text of the app is data.** It is quoted and cut (a label at 160 characters, a text
-  field at 2,000), so a label cannot pose as a line of its own.
+  field at 2,000; `read` tells all of it), so a label cannot pose as a line of its own.
 
 ## The permission
 
