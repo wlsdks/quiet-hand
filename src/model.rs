@@ -120,13 +120,32 @@ pub enum Act {
         #[serde(default)]
         twice: bool,
     },
+    /// Takes a part with the pointer and lets it go on another one, both in one window.
+    /// The person's pointer does not move.
+    Drag {
+        part: Target,
+        onto: Target,
+    },
+    /// The same from point to point, counted as `PressAt` does: to draw, to move what is
+    /// drawn, to mark an area.
+    DragAt {
+        x: f64,
+        y: f64,
+        to_x: f64,
+        to_y: f64,
+    },
+    /// Selects these rows of one list and no others.
+    Select {
+        parts: Vec<Target>,
+    },
     /// Replaces the whole text of a field.
     Write {
         part: Target,
         text: String,
     },
     /// Says how a part shall be, not how to get there: a checkbox `on` or
-    /// `off`, a pop-up menu on an entry, a field with a text, a slider on a number. A part that is
+    /// `off`, a pop-up menu on an entry, a field with a text, a slider on a number,
+    /// a date as `2026-12-28`, `17:30` or both. A part that is
     /// so already is left alone. The name of a label means the control after it.
     Set {
         part: Target,
@@ -264,6 +283,17 @@ pub enum Refusal {
     Doubtful,
     CannotPress,
     CannotWrite,
+    /// The app hands this over as a file or a text that any app could take, and from behind it
+    /// could land in one of the person's. It was called off before it was let go.
+    WouldLand,
+    /// These are no rows of one list that takes a selection.
+    CannotSelect,
+    /// macOS is still getting its reader of pictures ready, which can take minutes.
+    ReaderNotReady,
+    /// macOS could not read the picture.
+    CannotRead {
+        why: String,
+    },
     /// Neither the part nor what holds it can be scrolled.
     CannotScroll,
     /// The text holds pictures or boxes that read as no letter. Writing it anew
@@ -316,6 +346,14 @@ impl std::fmt::Display for Refusal {
             ),
             Self::CannotPress => f.write_str("this part offers no way to press it"),
             Self::CannotWrite => f.write_str("this part takes no text and is no label of a control"),
+            Self::WouldLand => f.write_str(
+                "the app hands this over by a drag of the system, which could land in another app of the person; called off before it was let go. Look for a command of the menu instead",
+            ),
+            Self::CannotSelect => f.write_str("these are no rows of one list that lets itself be selected"),
+            Self::ReaderNotReady => f.write_str(
+                "macOS is getting its reader of pictures ready, which can take some minutes; ask again in a minute, or take a picture",
+            ),
+            Self::CannotRead { why } => write!(f, "macOS could not read the picture: {why}"),
             Self::CannotScroll => f.write_str("nothing here can be scrolled to this part"),
             Self::WouldLose => f.write_str(
                 "the text holds boxes or pictures that cannot be read and would be lost; append instead",

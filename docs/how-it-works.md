@@ -1,7 +1,7 @@
 # How it works from behind
 
 - **The pointer stays.** It asks the app itself, through the public accessibility calls of macOS. Where a part offers
-  no action, or a thing is only drawn (`press_at`, for a map or a canvas), a click is handed to that one window; the
+  no action, or a thing is only drawn (`press_at`, for a map or a canvas; `read_picture` finds the text on it), a click is handed to that one window; the
   pointer on the screen does not move. The few keys it can press (Enter, Escape, Tab, arrows and the like) go to that
   app alone, not to what the person has in front.
 - **The front stays with the person.** Many apps switch commands off while they are behind. For the length of an act
@@ -42,8 +42,10 @@ chosen apps; `permission(bundle_id, false)` tells which of the two is given.
 - **A way sees what the app shows, no more.** If an app says "Saved" and has not saved, the way believes it. A button
   without a name is known by its place among its like; if two such buttons have changed places, only what follows the press
   tells.
-- **No dragging**, no drawing. While something is dragged macOS follows the real pointer, and that is the person's: it could be dropped in
-  their app. No turn of the wheel either, which an app that is behind does not take; `scroll` asks it to show a part instead.
+- **Dragging only inside a window, and only where the app moves things itself.** Such an app sees the pointer events that are told to it
+  alone. Others begin a drag of the system, which goes by the points of the screen and could be dropped in an app of the person that lies
+  there. macOS counts these drags, so the hand watches that number at each move, and ends the drag by Escape before the button is let go.
+  A drag that the person begins at that moment calls it off too. No turn of the wheel either, which an app that is behind does not take; `scroll` asks it to show a part instead.
 - **A minimised window is worked, but a page of Chromium in it stands still.** An act is then told as unknown, never as "nothing changed",
   and a kept way stops. The window is not brought back, for that would show it to the person. Another desktop and several displays
   were not tried.

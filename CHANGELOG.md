@@ -2,6 +2,15 @@
 
 Versions are 0.0.x for now: any of them may change the interface.
 
+## 0.0.7 (2026-12-28)
+
+- `drag` takes a part to another one in the same window, and `drag_at` does it between two points, to draw or to mark an area. The
+  pointer of the person does not move. Where an app begins a drag of the system, which could land in another app, it is called off and
+  refused.
+- `read_picture` tells the text that is only drawn, with the point to press. macOS reads it, on this Mac alone.
+- `select` selects several rows of a list.
+- `set` puts a native date field on a date, a time or both, and a look tells it as `2026-12-28 17:30`.
+
 ## 0.0.6 (2026-12-28)
 
 - `read` tells all the text of a part, such as a letter or an article. A look cuts long texts, and nothing told the rest. It says now

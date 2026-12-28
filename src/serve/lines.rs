@@ -22,6 +22,15 @@ pub fn serve(pid: i32, mut hand: Hand) {
                     Err(refusal) => said(&refusal),
                 }
             }
+            Ok(v) if v.get("read_picture").is_some() => {
+                let file = v["read_picture"].as_str().unwrap_or_default();
+                let file = std::path::Path::new(file);
+                let taken = quiet_hand::picture(pid, file);
+                match taken.and_then(|of| quiet_hand::written_in(file, &of)) {
+                    Ok(lines) => json!({"written": lines}),
+                    Err(refusal) => said(&refusal),
+                }
+            }
             Ok(v) if v.get("steps").is_some() => json!({"steps": hand.steps()}),
             Ok(v) if v.get("forget_steps").is_some() => {
                 hand.forget_steps();

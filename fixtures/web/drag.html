@@ -1,0 +1,21 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>Sample</title>
+<style>body{font:14px system-ui;margin:16px}.box{display:inline-block;width:110px;height:50px;margin:30px;background:#cde;user-select:none}</style>
+<button>Remove all</button><br>
+<div class="box" id="moved" role="button">Moved by the page</div> <div class="box" id="shelf" role="button">Shelf</div><br>
+<div class="box" id="handed" role="button" draggable="true">Handed over</div> <div class="box" id="basket" role="button">Basket</div>
+<script>
+const $ = (id) => document.getElementById(id);
+const state = { on: null, moves: 0, system: null, dropped: false, buttons: 0 };
+const tell = () => (window.report ?? ((state) => __TAURI__.core.invoke("report", { state })))(JSON.stringify(state));
+// As most boards of cards do it: the page follows the pointer itself.
+let held = false;
+$("moved").onpointerdown = (e) => { held = true; state.buttons = e.buttons; tell(); };
+addEventListener("pointermove", (e) => { if (held) { state.moves++; tell(); } });
+addEventListener("pointerup", (e) => { if (held) { held = false; state.on = document.elementFromPoint(e.clientX, e.clientY)?.id; tell(); } });
+// As the others do it: by a drag of the system. No app takes this kind.
+$("handed").ondragstart = (e) => { e.dataTransfer.setData("application/x-quiet-hand", "x"); state.system = "begun"; tell(); };
+$("handed").ondragend = (e) => { state.system = "ended " + e.dataTransfer.dropEffect; tell(); };
+$("basket").ondragover = (e) => e.preventDefault();
+$("basket").ondrop = (e) => { e.preventDefault(); state.dropped = true; tell(); };
+tell();
+</script>

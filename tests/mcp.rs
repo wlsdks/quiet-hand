@@ -324,6 +324,59 @@ fn what_an_allowed_app_does_not_open() {
     assert!(!room.0.join("state.json").exists() || room.saved().is_empty());
 }
 
+/// Words on a canvas are no part. They are read from a picture, and its points can be pressed
+/// and drawn between.
+#[test]
+#[ignore = "needs a Mac's accessibility permission and the built samples"]
+fn a_drawing_is_read_and_drawn_on() {
+    let room = Room::new("drawing");
+    let _app = room.app(&[
+        ("width=\"60\" height=\"60\"", "width=\"300\" height=\"200\""),
+        (
+            "more(); draw();",
+            "const pen = $(\"map\").getContext(\"2d\"); pen.font = \"20px system-ui\";
+             pen.fillText(\"Export drawing\", 40, 60); pen.fillText(\"도형 지우기\", 40, 150);
+             const at = (e) => [e.offsetX, e.offsetY].map(String);
+             $(\"map\").onpointerdown = (e) => { state.saved = at(e); };
+             $(\"map\").onpointerup = (e) => { state.saved.push(...at(e)); tell(); };
+             more(); draw();",
+        ),
+    ]);
+    let mut hand = Server::start(&room, &["com.github.Electron"]);
+    hand.wait_for("Remove all");
+    let until = Instant::now() + Duration::from_secs(240);
+    let read = loop {
+        match hand.call("read_picture", json!({})) {
+            Err(told) if told.contains("ready") && Instant::now() < until => println!("{told}"),
+            told => break told.unwrap(),
+        }
+    };
+    let point = |text: &str| -> (f64, f64) {
+        let line = read.lines().find(|l| l.contains(text));
+        let line = line.unwrap_or_else(|| panic!("{text} is not in {read}"));
+        let (x, y) = line.split_once(' ').unwrap().0.split_once(',').unwrap();
+        (x.parse().unwrap(), y.parse().unwrap())
+    };
+    let ((x, y), (to_x, to_y)) = (point("Export drawing"), point("도형 지우기"));
+    hand.call("press_at", json!({"x": x, "y": y})).unwrap();
+    let on = |room: &Room| -> Vec<f64> {
+        let saved = room.saved();
+        saved.iter().map(|n| n.parse().unwrap()).collect()
+    };
+    let near = |is: &[f64], meant: [f64; 2]| {
+        assert!(
+            (is[0] - meant[0]).abs() < 25.0 && (is[1] - meant[1]).abs() < 8.0,
+            "{is:?} {meant:?}"
+        );
+    };
+    near(&on(&room), [103.0, 53.0]);
+    let act = json!({"x": x, "y": y, "to_x": to_x, "to_y": to_y});
+    hand.call("drag_at", act).unwrap();
+    let drawn = on(&room);
+    near(&drawn[..2], [103.0, 53.0]);
+    near(&drawn[2..], [90.0, 143.0]);
+}
+
 /// Two sessions share the folder of the person, and so the turn on each app.
 #[test]
 #[ignore = "needs a Mac's accessibility permission and the built samples"]

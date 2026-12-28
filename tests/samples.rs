@@ -472,6 +472,136 @@ fn a_minimised_window_is_not_told_as_unchanged() {
     println!("minimised: {:?}, shows it: {shows}", told.outcome);
 }
 
+/// A drag of the system anywhere on the Mac calls off one that is just made.
+static ONE_DRAG: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+#[test]
+#[ignore = "needs a Mac's accessibility permission and the built samples"]
+fn rows_a_date_and_a_drawing() {
+    let _alone = ONE_DRAG.lock();
+    let mut s = Sample::start("wide");
+    let parts = ["Line 2", "Line 4", "Line 5"].map(named).to_vec();
+    let told = s.hand.act(&Act::Select { parts }).unwrap();
+    assert_eq!(told.asked, Asked::So);
+    assert_eq!(s.truth("selected"), "2,4,5");
+    let parts = vec![named("Line 1"), named("Remove all")];
+    let refused = s.hand.act(&Act::Select { parts }).err();
+    assert_eq!(refused, Some(Refusal::CannotSelect));
+
+    let mut set = |to: &str| {
+        let part = named("Day");
+        s.hand.act(&Act::Set {
+            part,
+            to: to.into(),
+        })
+    };
+    assert_eq!(set("2027-03-05 09:15").unwrap().asked, Asked::So);
+    assert_eq!(set("14:40").unwrap().asked, Asked::So);
+    let refused = set("2027-02-31").err();
+    assert!(matches!(refused, Some(Refusal::NoSuchOption { .. })));
+    assert_eq!(s.truth("day"), "2027-03-05 14:40");
+
+    let look = s.hand.look().unwrap();
+    assert!(as_text(&look).contains("2027-03-05 14:40"));
+    let act = Act::DragAt {
+        x: 260.0,
+        y: 380.0,
+        to_x: 420.0,
+        to_y: 300.0,
+    };
+    s.hand.act(&act).unwrap();
+    let at = |s: &Sample, key: &str| -> Vec<i32> {
+        let at = s.truth(key);
+        let at = at.as_str().unwrap_or_default().split(',');
+        at.map(|n| n.parse().unwrap()).collect()
+    };
+    let (held, gone) = (at(&s, "held"), at(&s, "let go"));
+    assert_eq!((gone[0] - held[0], gone[1] - held[1]), (160, 80));
+
+    let file = s.state.with_extension("png");
+    let of = quiet_hand::picture(s.child.id().cast_signed(), &file).unwrap();
+    let started = Instant::now();
+    // macOS gets ready for each program that is new to it.
+    let lines = loop {
+        match quiet_hand::written_in(&file, &of) {
+            Err(Refusal::ReaderNotReady) if started.elapsed() < Duration::from_secs(240) => {}
+            told => break told.unwrap(),
+        }
+    };
+    println!("read a picture in {} ms", started.elapsed().as_millis());
+    let _ = fs::remove_file(file);
+    let line = |text: &str| {
+        let found = lines.iter().find(|l| l.text == text);
+        found.unwrap_or_else(|| panic!("{text} is not in {lines:#?}"))
+    };
+    line("도형 지우기");
+    // Its middle can be pressed.
+    let words = line("Export drawing");
+    let (x, y) = (words.x + words.w / 2.0, words.y + words.h / 2.0);
+    let twice = false;
+    s.hand.act(&Act::PressAt { x, y, twice }).unwrap();
+    let pressed = at(&s, "held");
+    assert!((180..300).contains(&pressed[0]) && (110..130).contains(&pressed[1]));
+}
+
+/// What an app hands to the system is let go on the screen, where the window of another app
+/// lies. It has to be called off before.
+#[test]
+#[ignore = "needs a Mac's accessibility permission and the built samples"]
+fn a_drag_of_the_system_lands_in_no_other_app() {
+    let _alone = ONE_DRAG.lock();
+    let mut bystander = Command::new(fixtures().join("build/bystander"))
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut s = Sample::start("wide");
+    let act = Act::Drag {
+        part: named("Handed over"),
+        onto: named("Basket"),
+    };
+    let told = s.hand.act(&act).err();
+    sleep(Duration::from_millis(500));
+    let _ = bystander.kill();
+    let landed = bystander.wait_with_output().unwrap().stdout;
+    assert_eq!(String::from_utf8(landed).unwrap(), "ready\n");
+    assert_eq!(told, Some(Refusal::WouldLand));
+    assert_eq!(s.truth("system drag"), "ended for nothing");
+    // The app is as usable as before.
+    let part = named("Handed over");
+    let board = named("Board");
+    assert_eq!(
+        s.hand.act(&Act::Drag { part, onto: board }).err(),
+        Some(Refusal::WouldLand)
+    );
+}
+
+fn drags_in_a_page(name: &'static str) {
+    let _alone = ONE_DRAG.lock();
+    let mut s = Sample::with_page(name, &fixtures().join("web/drag.html"));
+    let drag = |part: &str, onto: &str| Act::Drag {
+        part: named(part),
+        onto: named(onto),
+    };
+    s.hand.act(&drag("Moved by the page", "Shelf")).unwrap();
+    assert_eq!(s.truth("on"), "shelf");
+    let told = s.hand.act(&drag("Handed over", "Basket")).err();
+    assert_eq!(told, Some(Refusal::WouldLand));
+    sleep(Duration::from_millis(500));
+    assert_eq!(
+        (s.truth("system"), s.truth("dropped")),
+        ("ended none".into(), false.into())
+    );
+    // The page is as usable as before.
+    s.hand.act(&drag("Moved by the page", "Basket")).unwrap();
+    assert_eq!(s.truth("on"), "basket");
+}
+
+#[test]
+#[ignore = "needs a Mac's accessibility permission and the built samples"]
+fn drags_in_electron() {
+    drags_in_a_page("electron");
+}
+
 /// A native list tells all its rows, those out of sight too.
 #[test]
 #[ignore = "needs a Mac's accessibility permission and the built samples"]
