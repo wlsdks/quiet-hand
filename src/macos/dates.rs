@@ -3,6 +3,11 @@
 /// The system counts seconds from 2001, C from 1970.
 const FROM_1970_TO_2001: f64 = 978_307_200.0;
 
+/// A time of the system, in seconds since 1970.
+pub fn time_told(at: i64) -> String {
+    told(at as f64 - FROM_1970_TO_2001).unwrap_or_default()
+}
+
 type Fields = (i32, i32, i32, i32, i32);
 
 fn fields(at: f64) -> Option<Fields> {

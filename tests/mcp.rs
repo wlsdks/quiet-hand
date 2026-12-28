@@ -98,6 +98,11 @@ impl Server {
     fn start(room: &Room, apps: &[&str]) -> Self {
         let mut command = Command::new(env!("CARGO_BIN_EXE_quiet-hand"));
         command.arg("mcp").env("QUIET_HAND_HOME", &room.0);
+        // Nobody sits there to answer.
+        if !apps.contains(&"--asks") {
+            command.arg("--do-not-ask");
+        }
+        let apps = apps.iter().filter(|app| **app != "--asks");
         for app in apps {
             match app.starts_with("--") {
                 true => command.arg(app),

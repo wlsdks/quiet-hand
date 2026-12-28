@@ -1,4 +1,5 @@
 mod apps;
+mod ask;
 mod awake;
 mod ax;
 mod dates;
@@ -16,9 +17,13 @@ mod words;
 use serde::Serialize;
 
 pub use apps::{App, bundle_id_of, installed, open, running, running_in_sight};
-pub use hand::{Hand, wake};
+pub use ask::{ask, in_korean};
+pub use dates::time_told;
+pub use hand::{Asks, Hand, wake};
 pub use marks::{Doing, Marks, draw as draw_marks};
-pub use picture::{Pictured, Written, picture, pictured, written_in};
+pub use picture::{
+    Pictured, Written, get_reader_ready, may_see_the_screen, picture, pictured, written_in,
+};
 pub use ways::{Ended, Went};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]

@@ -94,6 +94,13 @@ impl Hand {
         numbers.zip(self.done.iter().map(Done::told)).collect()
     }
 
+    /// The part that the last act meant, as `Button "Save"`.
+    pub fn last_part(&self) -> Option<String> {
+        let mark = self.done.back()?.step.part.as_ref()?;
+        let name = mark.text.as_ref().unwrap_or(&mark.name);
+        Some(format!("{} {name:?}", mark.role))
+    }
+
     /// Forgets them, so that the next act is step 1.
     pub fn forget_steps(&mut self) {
         self.done.clear();

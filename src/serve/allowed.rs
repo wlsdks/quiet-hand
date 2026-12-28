@@ -12,6 +12,8 @@ struct Named {
     bundle_id: OnceLock<String>,
     /// The person has said that it may be touched although it runs code.
     may_run_code: bool,
+    /// Only to be looked at.
+    look_only: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -59,19 +61,34 @@ impl Named {
 
 impl Allowed {
     pub fn new(names: Vec<String>) -> Self {
-        Self::default().and(names, false)
+        Self::default().and(names, false, false)
     }
 
     /// With these too, of which the person knows that they run code.
     pub fn and_what_runs_code(self, names: Vec<String>) -> Self {
-        self.and(names, true)
+        self.and(names, true, false)
     }
 
-    fn and(mut self, names: Vec<String>, may_run_code: bool) -> Self {
+    /// With these too, which are looked at and never pressed.
+    pub fn and_to_look_at(self, names: Vec<String>) -> Self {
+        self.and(names, false, true)
+    }
+
+    /// If an app is named both ways, the narrower one counts.
+    pub fn look_only(&self, app: &App) -> bool {
+        let is_it = |n: &&Named| {
+            let id = n.bundle_id.get().is_some_and(|b| same(b, &app.bundle_id));
+            id || same(&n.name, &app.name) || same(&n.name, &app.bundle_id)
+        };
+        self.0.iter().filter(is_it).any(|n| n.look_only)
+    }
+
+    fn and(mut self, names: Vec<String>, may_run_code: bool, look_only: bool) -> Self {
         self.0.extend(names.into_iter().map(|name| Named {
             name,
             bundle_id: OnceLock::new(),
             may_run_code,
+            look_only,
         }));
         self
     }
@@ -154,6 +171,7 @@ pub fn by_number(pid: i32, may_run_code: bool) -> Result<(), Closed> {
         name: id.clone(),
         bundle_id: OnceLock::new(),
         may_run_code,
+        look_only: false,
     };
     named.is_open(&id, || id.clone())
 }
@@ -194,6 +212,17 @@ impl std::fmt::Display for Closed {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_app_named_both_ways_is_only_looked_at() {
+        let names = || vec!["Notes".to_owned()];
+        let notes = app("Notes", "com.apple.Notes");
+        assert!(!Allowed::new(names()).look_only(&notes));
+        let both = Allowed::new(names()).and_to_look_at(names());
+        assert!(both.look_only(&notes));
+        let by_id = Allowed::new(names()).and_to_look_at(vec!["com.apple.notes".into()]);
+        assert!(by_id.look_only(&notes));
+    }
 
     fn app(name: &str, bundle_id: &str) -> App {
         App {

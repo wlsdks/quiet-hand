@@ -105,8 +105,18 @@ impl Store {
 
     /// What was pressed, never what was written: the texts are the person's. `typed` are
     /// those written before, for a button can bear them in its name.
-    pub fn note_act(&self, app: &str, act: &Act, outcome: &str, typed: &[String]) {
+    pub fn note_act(
+        &self,
+        app: &str,
+        act: &Act,
+        outcome: &str,
+        part: Option<String>,
+        typed: &[String],
+    ) {
         let mut act = json!(act);
+        if let Some(part) = part {
+            act["was"] = part.into();
+        }
         for secret in ["text", "to"] {
             if let Some(text) = act.get_mut(secret) {
                 *text = json!(format!(
@@ -117,6 +127,19 @@ impl Store {
         }
         hide(&mut act, typed);
         self.note("acts", json!({"app": app, "act": act, "outcome": outcome}));
+    }
+
+    /// The last acts for the person to read, the newest at the end.
+    pub fn told(&self, most: usize) -> String {
+        let old = fs::read_to_string(self.0.join("acts.old.jsonl")).unwrap_or_default();
+        let log = old + &fs::read_to_string(self.0.join("acts.jsonl")).unwrap_or_default();
+        let lines: Vec<&str> = log.lines().collect();
+        let last = &lines[lines.len().saturating_sub(most)..];
+        let told: Vec<String> = last
+            .iter()
+            .filter_map(|line| Some(in_a_line(&serde_json::from_str(line).ok()?)))
+            .collect();
+        told.join("\n")
     }
 
     /// How a way went, without the texts it met.
@@ -169,6 +192,25 @@ impl Store {
             let _ = writeln!(out, "{what}");
         }
     }
+}
+
+/// `2026-12-28 17:30  com.apple.Notes  press Button "Save"  changed`
+fn in_a_line(entry: &Value) -> String {
+    let word = |v: &Value| v.as_str().unwrap_or_default().to_owned();
+    let mut act = entry["act"].as_object().cloned().unwrap_or_default();
+    let what = act.remove("act").map(|v| word(&v)).unwrap_or_default();
+    let was = act.remove("was").map(|v| format!(" {}", word(&v)));
+    if was.is_some() {
+        act.remove("part");
+    }
+    let rest: String = act.iter().map(|(k, v)| format!(" {k} {v}")).collect();
+    format!(
+        "{}  {}  {what}{}{rest}  {}",
+        quiet_hand::time_told(entry["at"].as_i64().unwrap_or_default()),
+        word(&entry["app"]),
+        was.unwrap_or_default(),
+        word(&entry["outcome"]).replace('_', " ")
+    )
 }
 
 fn hide(told: &mut Value, typed: &[String]) {
@@ -260,9 +302,16 @@ mod tests {
     fn what_was_written_is_not_in_the_log() {
         let store = store("log");
         let act = serde_json::from_value(json!({"act":"set","part":"Name","to":"my secret"}));
-        store.note_act("app", &act.unwrap(), "changed", &[]);
+        store.note_act("app", &act.unwrap(), "changed", None, &[]);
         let act = serde_json::from_value(json!({"act":"press","part":"Remove my secret"}));
-        store.note_act("app", &act.unwrap(), "changed", &["my secret".into()]);
+        let was = Some("Button \"Remove my secret\"".to_owned());
+        store.note_act("app", &act.unwrap(), "changed", was, &["my secret".into()]);
+        let told = store.told(1);
+        assert!(
+            told.contains("Button \"Remove …\"") && told.ends_with("changed"),
+            "{told}"
+        );
+        assert_eq!(store.told(9).lines().count(), 2);
         let log = fs::read_to_string(store.0.join("acts.jsonl")).unwrap();
         assert!(log.contains("Remove …") && log.contains("\"press\""));
         assert!(log.contains("(9 letters)") && !log.contains("my secret"));

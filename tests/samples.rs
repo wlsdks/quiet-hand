@@ -11,7 +11,7 @@ use std::{
     sync::{
         Arc,
         atomic::{AtomicU32, Ordering},
-        mpsc::sync_channel,
+        mpsc::{channel, sync_channel},
     },
     thread::{sleep, spawn},
     time::{Duration, Instant},
@@ -573,6 +573,77 @@ fn a_drag_of_the_system_lands_in_no_other_app() {
         s.hand.act(&Act::Drag { part, onto: board }).err(),
         Some(Refusal::WouldLand)
     );
+}
+
+/// Whichever way it is tried, what a person did not agree to is not done.
+#[test]
+#[ignore = "needs a Mac's accessibility permission and the built samples"]
+fn what_the_person_does_not_agree_to_in_electron() {
+    let mut s = Sample::start("electron");
+    let (tell, asked) = channel();
+    let agrees = Arc::new(AtomicU32::new(0));
+    let answer = Arc::clone(&agrees);
+    s.hand.ask = Some(Box::new(move |what| {
+        tell.send(what.to_owned()).unwrap();
+        answer.load(Ordering::Relaxed) == 1
+    }));
+    // Nobody is asked about a thing that harms nothing.
+    s.write("Name", "Wrench").unwrap();
+    s.press("Add").unwrap();
+    s.press("Save").unwrap();
+    assert!(asked.try_recv().is_err());
+
+    let refused = s.press("Remove Wrench").err();
+    let to = "Remove Wrench".to_owned();
+    assert_eq!(refused, Some(Refusal::NotAgreed { to: to.clone() }));
+    assert_eq!(asked.recv().unwrap(), to);
+    let focused = |s: &mut Sample, key: Key| {
+        s.hand
+            .act(&Act::Press {
+                part: named("Find"),
+            })
+            .unwrap();
+        s.hand.act(&Act::Key { key })
+    };
+    // Enter in a field of one line is as harmless as it is common.
+    focused(&mut s, Key::Enter).unwrap();
+    assert!(asked.try_recv().is_err());
+    // By its place.
+    let file = s.state.with_extension("png");
+    let of = quiet_hand::picture(s.child.id().cast_signed(), &file).unwrap();
+    let _ = fs::remove_file(file);
+    let mut tried = 0;
+    // The buttons lie in the lower half.
+    let mut y = of.height / 2.0;
+    while y < of.height - 60.0 {
+        for x in [90.0, 130.0] {
+            let twice = false;
+            let told = s.hand.act(&Act::PressAt { x, y, twice });
+            tried += u32::from(matches!(told, Err(Refusal::NotAgreed { .. })));
+        }
+        y += 14.0;
+    }
+    assert!(tried > 3, "{tried}");
+    assert!(asked.try_iter().count() > 3);
+    assert!(s.has("Drill") && s.has("Saw") && s.has("Level"));
+    let menu = Act::Menu {
+        path: vec!["Edit".into(), "Delete".into()],
+    };
+    assert!(matches!(s.hand.act(&menu), Err(Refusal::NotAgreed { .. })));
+    assert!(s.has("Wrench") && s.has("Drill") && s.has("Saw") && s.has("Level"));
+
+    agrees.store(1, Ordering::Relaxed);
+    s.press("Remove Wrench").unwrap();
+    assert!(!s.has("Wrench"));
+    // The dialog asks once more, and its button too.
+    s.press("Remove all").unwrap();
+    agrees.store(0, Ordering::Relaxed);
+    assert!(matches!(s.press("Remove"), Err(Refusal::NotAgreed { .. })));
+    assert!(s.has("Saw"));
+
+    s.hand.look_only = true;
+    assert_eq!(s.press("Cancel").err(), Some(Refusal::LookOnly));
+    assert!(s.shows("Remove every tool?"));
 }
 
 fn drags_in_a_page(name: &'static str) {

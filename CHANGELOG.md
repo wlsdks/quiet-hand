@@ -2,6 +2,14 @@
 
 Versions are 0.0.x for now: any of them may change the interface.
 
+## 0.0.8 (2026-12-28)
+
+- The person is asked before something is sent, deleted, paid or published, by an alert of macOS that no hand can press. This is on from
+  now on, also for kept ways; `--do-not-ask` switches it off. A program that builds on this sets `Hand::ask`.
+- `--look-only <name>` lets an app be read and never pressed.
+- `quiet-hand check` tells what is ready and what is missing, `quiet-hand log` what was done of late.
+- The server has macOS get ready to read pictures when it starts, so that the first `read_picture` seldom waits for it.
+
 ## 0.0.7 (2026-12-28)
 
 - `drag` takes a part to another one in the same window, and `drag_at` does it between two points, to draw or to mark an area. The

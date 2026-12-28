@@ -17,6 +17,7 @@ use objc2::{
     AnyThread,
     rc::{Retained, autoreleasepool},
 };
+use objc2_core_graphics::CGPreflightScreenCaptureAccess;
 use objc2_foundation::{NSArray, NSData, NSDictionary};
 use objc2_vision::{
     VNImageRequestHandler, VNRecognizeTextRequest, VNRequest, VNRequestTextRecognitionLevel,
@@ -27,6 +28,8 @@ use crate::Refusal;
 
 /// Those who ask over MCP often wait no longer than a minute.
 const READ_WITHIN: Duration = Duration::from_secs(40);
+
+const GETS_READY_WITHIN: Duration = Duration::from_secs(300);
 
 /// The window a picture shows, with its size in points.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -77,10 +80,30 @@ pub struct Written {
 /// It takes a moment, but macOS gets ready for each program that is new to it, which took from
 /// 20 seconds to two minutes. That goes on by itself after `ReaderNotReady`.
 pub fn written_in(file: &Path, of: &Pictured) -> Result<Vec<Written>, Refusal> {
-    static READER: Mutex<()> = Mutex::new(());
     // Read here, for whoever asks may delete the file as soon as there is an answer.
     let (bytes, of) = (fs::read(file).map_err(cannot_read)?, *of);
-    in_time(&READER, READ_WITHIN, move || {
+    read_in_time(bytes, of, READ_WITHIN)
+}
+
+/// Has macOS get ready to read pictures, which the first reading would wait for. It takes a
+/// moment if that was done before.
+pub fn get_reader_ready() -> Result<(), Refusal> {
+    let of = Pictured {
+        window: 0,
+        width: 1.0,
+        height: 1.0,
+    };
+    read_in_time(include_bytes!("words.png").to_vec(), of, GETS_READY_WITHIN).map(|_| ())
+}
+
+/// Whether macOS lets this program take pictures of other apps.
+pub fn may_see_the_screen() -> bool {
+    CGPreflightScreenCaptureAccess()
+}
+
+fn read_in_time(bytes: Vec<u8>, of: Pictured, within: Duration) -> Result<Vec<Written>, Refusal> {
+    static READER: Mutex<()> = Mutex::new(());
+    in_time(&READER, within, move || {
         // Two programs that begin with it at once make it fail in both.
         let turn = std::env::temp_dir().join("quiet-hand-reader.lock");
         let turn = fs::File::create(turn).map_err(cannot_read)?;

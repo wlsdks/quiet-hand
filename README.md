@@ -46,7 +46,7 @@ curl -fsSL https://raw.githubusercontent.com/wlsdks/quiet-hand/main/install.sh |
 Or build it yourself with [Rust](https://rustup.rs):
 
 ```sh
-cargo install --locked --git https://github.com/wlsdks/quiet-hand --tag v0.0.7
+cargo install --locked --git https://github.com/wlsdks/quiet-hand --tag v0.0.8
 ```
 
 **2. Connect it, and name the apps it may use.** `quiet-hand apps` tells what yours are called.
@@ -60,6 +60,8 @@ Any other AI app takes the same command in its settings for MCP servers, with th
 
 **3. Allow it once** in System Settings › Privacy & Security › Accessibility. macOS lists there the app that *starts* it, your
 terminal or the AI app, and gives that app the same right. [What that means](docs/how-it-works.md#the-permission) is worth a minute.
+
+`quiet-hand check` tells what is still missing.
 
 Now ask, in your own words:
 
@@ -76,9 +78,13 @@ Now ask, in your own words:
   [The list](src/never.rs) cannot know every such app.
 - **An app like Blender asks for a second word.** It is made for something else and can run any code, so you name it with
   `--app-that-runs-code "Blender"`: whoever presses it can do anything on your Mac.
+- **It asks you before it sends, deletes, pays or publishes**, with an alert of macOS that the AI cannot press. Enter means no, and so
+  does no answer. It knows such a button by its words, in nine languages; one that only shows a picture, or words it does not know, goes
+  through unasked. `--do-not-ask` switches this off.
+- **An app can be for reading only**: name it with `--look-only "Mail"`.
 - **Passwords are neither read nor written.**
 - **It stops rather than guess**: when two buttons share a name, a dialog comes up that was not there before, or you go to the app yourself.
-- **You can read what it did** in `~/Library/Application Support/quiet-hand/acts.jsonl`. Of what it typed only the length is kept.
+- **You can read what it did** with `quiet-hand log`, from `~/Library/Application Support/quiet-hand/acts.jsonl`. Of what it typed only the length is kept.
   The names of the parts it pressed are in it, and such a name can hold what an earlier session typed.
 - **One AI session at a time works an app.** A second one is told to wait until the first has ended or has rested for a minute.
 - **It sends nothing anywhere.** What the AI reads in an app does go to the maker of your AI.

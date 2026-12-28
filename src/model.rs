@@ -283,6 +283,12 @@ pub enum Refusal {
     Doubtful,
     CannotPress,
     CannotWrite,
+    /// This hand may look at the app and do nothing in it.
+    LookOnly,
+    /// The person was asked and did not agree, or did not answer.
+    NotAgreed {
+        to: String,
+    },
     /// The app hands this over as a file or a text that any app could take, and from behind it
     /// could land in one of the person's. It was called off before it was let go.
     WouldLand,
@@ -346,6 +352,11 @@ impl std::fmt::Display for Refusal {
             ),
             Self::CannotPress => f.write_str("this part offers no way to press it"),
             Self::CannotWrite => f.write_str("this part takes no text and is no label of a control"),
+            Self::LookOnly => f.write_str("the person lets this app be looked at only"),
+            Self::NotAgreed { to } => write!(
+                f,
+                "the person was asked about {to:?} and did not agree, or did not answer in time. Nothing was done. Do not try it another way; tell them in the conversation what is left to do"
+            ),
             Self::WouldLand => f.write_str(
                 "the app hands this over by a drag of the system, which could land in another app of the person; called off before it was let go. Look for a command of the menu instead",
             ),
