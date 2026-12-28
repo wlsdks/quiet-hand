@@ -2,7 +2,9 @@
 
 Versions are 0.0.x for now: any of them may change the interface.
 
-## Not released yet
+## 0.0.4 (2026-12-28)
+
+Closes doors that were open. Whoever uses an earlier version should take this one.
 
 - The Finder and the launcher of macOS stay shut: they start any app or script, a terminal among them. So do Rancher Desktop,
   Docker Desktop, OrbStack and more editors. Godot, Unity, Fork and RStudio take `--app-that-runs-code`.
