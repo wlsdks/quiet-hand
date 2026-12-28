@@ -31,6 +31,10 @@ pub struct Doing {
     pub pid: i32,
     /// The point on the screen, counted from the upper left. None for a key or a command.
     pub at: Option<(f64, f64)>,
+    /// It goes to the app at this moment. Before that the hand is only on its way, and may
+    /// still wait for the person to agree.
+    #[serde(default)]
+    pub now: bool,
 }
 
 /// An act more than this behind is of no use to anybody.
@@ -122,6 +126,9 @@ pub fn draw(input: impl std::io::Read + Send + 'static) {
     while let Ok(new) = next(&doings, shown.as_ref()) {
         if let Some(doing) = new {
             begin(&mut overlay, &mut shown, doing);
+            if doing.now && shown.is_some() {
+                overlay.press();
+            }
         }
         if let Some(now) = &mut shown
             && !stay(&mut overlay, now)
@@ -179,7 +186,9 @@ fn begin(overlay: &mut Overlay, shown: &mut Option<Shown>, doing: Doing) {
     }
     // A part that is scrolled out of the window has no place to show.
     let at = doing.at.filter(|at| frame.holds(*at));
-    overlay.act(at.map(|(x, y)| (x - frame.x, y - frame.y)));
+    if let Some((x, y)) = at {
+        overlay.go_to((x - frame.x, y - frame.y));
+    }
     let now = Instant::now();
     *shown = Some(Shown {
         pid: doing.pid,
@@ -218,7 +227,11 @@ mod tests {
     #[test]
     fn a_picture_nobody_takes_holds_nothing_up() {
         let (send, _doings) = sync_channel(1);
-        let doing = Doing { pid: 1, at: None };
+        let doing = Doing {
+            pid: 1,
+            at: None,
+            now: false,
+        };
         for _ in 0..100 {
             tell(Some(&send), doing);
         }

@@ -153,6 +153,9 @@ pub struct Hand {
     /// Refuse an act if something has come up since the one before. For acts in a row
     /// that were thought out together: a dialog can be late.
     pub wary: bool,
+    /// What the act after this one is about, if it is known already. The pointer in the
+    /// picture sets out for it while the app settles, so it is there when the act goes out.
+    pub then_at: Option<Target>,
     /// Is told what the hand is about to do, for a picture of it.
     pub marks: Option<SyncSender<Doing>>,
     /// Set it from another thread, and neither an act nor the next step of a way starts.
@@ -239,6 +242,7 @@ impl Hand {
             forgotten: 0,
             after: None,
             wary: false,
+            then_at: None,
             marks: None,
             halt: Arc::default(),
             sent: Arc::default(),
@@ -326,6 +330,20 @@ impl Hand {
         }
     }
 
+    /// Shows where the next act will be, once that is in sight and there is no doubt which.
+    fn set_out(&mut self, look: &Look) {
+        let meant = |p: &&Part| match &self.then_at {
+            Some(Target::Id(id)) => p.id == *id,
+            Some(Target::Named { name, .. }) => p.name == *name,
+            None => false,
+        };
+        let mut found = look.parts.iter().filter(meant).map(|p| p.id);
+        if let (Some(id), None) = (found.next(), found.next()) {
+            self.mark(self.parts.get(&id));
+            self.then_at = None;
+        }
+    }
+
     /// Goes on only if the person agrees, where there is something to agree to.
     fn agreed(&self, to: Option<String>) -> Result<(), Refusal> {
         match (&self.ask, to) {
@@ -358,7 +376,8 @@ impl Hand {
 
     fn mark_at(&self, at: Option<(f64, f64)>) {
         let pid = self.pid;
-        marks::tell(self.marks.as_ref(), Doing { pid, at });
+        let now = false;
+        marks::tell(self.marks.as_ref(), Doing { pid, at, now });
     }
 
     /// What the app showed when the last act was over, if it answered.
@@ -511,6 +530,7 @@ impl Hand {
         self.acted = None;
         let report = self.act_now(act);
         self.acted = Some(Instant::now());
+        self.then_at = None;
         report
     }
 
@@ -735,6 +755,10 @@ impl Hand {
             true => Ok(()),
             false => self.may_go_on(),
         };
+        if go.is_ok() && !before {
+            let (pid, at, now) = (self.pid, None, true);
+            marks::tell(self.marks.as_ref(), Doing { pid, at, now });
+        }
         go.inspect_err(|_| self.sent.store(before, Ordering::SeqCst))
     }
 
@@ -1129,6 +1153,9 @@ impl Hand {
             };
             // The old page has left and the new one is not there yet.
             let between = change.new.is_empty() && change.gone.len() > 3 && waited < QUIET_FOR;
+            if !change.is_empty() && !between {
+                self.set_out(&now);
+            }
             if !change.is_empty() && !between && since.elapsed() >= SETTLED_FOR {
                 return (report(Outcome::Changed, change, false), Some(now));
             }

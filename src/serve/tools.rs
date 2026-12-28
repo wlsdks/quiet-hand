@@ -304,6 +304,8 @@ impl MacApps {
         let mut all = Vec::new();
         for (n, act) in acts.iter().cloned().enumerate() {
             let left = acts.len() - n - 1;
+            let next = acts.get(n + 1).map(|a| a["part"].clone());
+            self.hand(asked)?.hand.then_at = next.and_then(|p| serde_json::from_value(p).ok());
             match self.one_of_acts(asked, act, n > 0) {
                 Ok((told, true)) => all.push(told),
                 Ok((told, false)) => {

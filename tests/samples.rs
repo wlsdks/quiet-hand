@@ -593,7 +593,34 @@ fn what_the_person_does_not_agree_to_in_electron() {
     s.press("Save").unwrap();
     assert!(asked.try_recv().is_err());
 
+    let (marks, told) = sync_channel(20);
+    s.hand.marks = Some(marks);
     let refused = s.press("Remove Wrench").err();
+    // The picture goes there, but shows no press where none was made.
+    let shown: Vec<_> = told.try_iter().collect();
+    assert!(
+        shown.len() == 1 && shown[0].at.is_some() && !shown[0].now,
+        "{shown:?}"
+    );
+    s.hand.then_at = Some(named("Find"));
+    let started = Instant::now();
+    let watch = spawn(move || {
+        let timed = |d: quiet_hand::Doing| (d, started.elapsed());
+        told.into_iter().map(timed).collect::<Vec<_>>()
+    });
+    s.press("Count me").unwrap();
+    let over = started.elapsed();
+    s.hand.marks = None;
+    let shown = watch.join().unwrap();
+    println!("{shown:#?} over {over:?}");
+    let [(there, _), (press, _), (next, sets_out)] = shown[..] else {
+        panic!("{shown:?}");
+    };
+    assert!(there.at.is_some() && !there.now && press.now && next.at.is_some() && !next.now);
+    assert!(
+        sets_out + Duration::from_millis(80) < over,
+        "{sets_out:?} {over:?}"
+    );
     let to = "Remove Wrench".to_owned();
     assert_eq!(refused, Some(Refusal::NotAgreed { to: to.clone() }));
     assert_eq!(asked.recv().unwrap(), to);

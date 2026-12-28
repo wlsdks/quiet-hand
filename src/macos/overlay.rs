@@ -1,23 +1,24 @@
 //! The picture itself: a ring of light around the window and a pointer in it. macOS moves
 //! them, at the full rate of the display, so nothing here is drawn anew while they move.
 
-use std::{f64::consts::TAU, ptr::null};
+use std::{f64::consts::TAU, ptr::null, time::Instant};
 
 use objc2::{MainThreadMarker, MainThreadOnly, rc::Retained, runtime::AnyObject};
 use objc2_app_kit::{
-    NSBackingStoreType, NSColor, NSView, NSWindow, NSWindowCollectionBehavior,
-    NSWindowOrderingMode, NSWindowStyleMask,
+    NSBackingStoreType, NSColor, NSFont, NSFontWeightSemibold, NSView, NSWindow,
+    NSWindowCollectionBehavior, NSWindowOrderingMode, NSWindowStyleMask,
 };
-use objc2_core_foundation::{CFRetained, CGAffineTransform, CGPoint, CGRect, CGSize};
+use objc2_core_foundation::{CFRetained, CFType, CGAffineTransform, CGPoint, CGRect, CGSize};
 use objc2_core_graphics::{CGColor, CGDisplayBounds, CGMainDisplayID, CGMutablePath, CGPath};
 use objc2_foundation::{NSArray, NSNumber, NSString, ns_string};
 use objc2_quartz_core::{
     CAAnimation, CACurrentMediaTime, CAFrameRateRange, CAGradientLayer, CAKeyframeAnimation,
-    CALayer, CAMediaTiming, CAMediaTimingFunction, CAShapeLayer, CASpringAnimation, CATransaction,
-    kCAFillModeBackwards, kCAFillRuleEvenOdd, kCAGradientLayerConic, kCALineJoinRound,
+    CALayer, CAMediaTiming, CAMediaTimingFunction, CAShapeLayer, CASpringAnimation, CATextLayer,
+    CATransaction, kCAFillModeBackwards, kCAFillRuleEvenOdd, kCAGradientLayerConic,
+    kCALineJoinRound,
 };
 
-use super::peek::Frame;
+use super::{ask::in_korean, peek::Frame};
 
 /// Room for the light around the window.
 const ROOM: f64 = 48.0;
@@ -29,11 +30,21 @@ const CORNER: f64 = 16.0;
 const GLOW: f64 = 15.0;
 const GLOW_AT_REST: f64 = 0.55;
 
+/// The sign on the ring that says in words what the light means.
+const SIGN_HIGH: f64 = 24.0;
+const SIGN_LETTERS: f64 = 11.5;
+const DOT: f64 = 6.0;
+/// Between its edge, the dot and the words.
+const SIGN_ROOM: f64 = 10.0;
+/// A window narrower than this many signs has no place for one.
+const SIGNS_ACROSS: f64 = 1.5;
+
 /// How quickly the pointer comes near, without swinging past. The two ways are not alike,
 /// so it takes a bend and not a ruler's line.
-const STIFF: (f64, f64) = (190.0, 115.0);
-/// When it is as good as there.
-const ARRIVES: f64 = 0.30;
+const STIFF: (f64, f64) = (1100.0, 780.0);
+/// When it is as good as there. The app shows what a press did some hundredths of a second
+/// after it, so a pointer that comes later than that seems to run behind.
+const ARRIVES: f64 = 0.12;
 /// How far it leans into a long way, in radians.
 const LEANS: f64 = 0.17;
 /// How far the light runs around the ring with each act, and how softly.
@@ -48,6 +59,7 @@ const SHINE: Rgb = [0.92, 0.74, 1.0];
 const LIGHT: Rgb = [0.73, 0.58, 1.0];
 const MIDDLE: Rgb = [0.55, 0.33, 1.0];
 const DEEP: Rgb = [0.34, 0.12, 0.90];
+const NIGHT: Rgb = [0.085, 0.055, 0.17];
 const SHADE: Rgb = [0.12, 0.03, 0.36];
 
 pub struct Overlay {
@@ -62,11 +74,16 @@ pub struct Overlay {
     outside: Retained<CAShapeLayer>,
     ripple: Retained<CAShapeLayer>,
     pointer: Retained<CALayer>,
+    sign: Retained<CALayer>,
+    dot: Retained<CAShapeLayer>,
+    words: Retained<CATextLayer>,
     /// The person has asked macOS for less motion.
     still: bool,
     turned: f64,
     of: Option<Frame>,
     at: Option<CGPoint>,
+    /// When the pointer set out for where it is going.
+    left: Instant,
 }
 
 fn color([r, g, b]: Rgb, alpha: f64) -> CFRetained<CGColor> {
@@ -159,6 +176,66 @@ fn pointer() -> Retained<CALayer> {
     whole.addSublayer(&fill);
     whole.setOpacity(0.0);
     whole
+}
+
+/// `● AI at work`, in a shape like the ring's. Its size stays, only its place changes.
+fn sign() -> (
+    Retained<CALayer>,
+    Retained<CAShapeLayer>,
+    Retained<CATextLayer>,
+) {
+    let words = CATextLayer::new();
+    let text = if in_korean() {
+        "AI 사용 중"
+    } else {
+        "AI at work"
+    };
+    // SAFETY: a constant of the system, and the layer takes a string and a font.
+    unsafe {
+        let font = NSFont::systemFontOfSize_weight(SIGN_LETTERS, NSFontWeightSemibold);
+        words.setString(Some(&NSString::from_str(text)));
+        // A font of AppKit is one of Core Text by another name, and that is what is wanted.
+        words.setFont(Some(&*Retained::as_ptr(&font).cast::<CFType>()));
+    }
+    words.setFontSize(SIGN_LETTERS);
+    words.setForegroundColor(Some(&color(WHITE, 1.0)));
+    let size = words.preferredFrameSize();
+    let (w, h) = (size.width.ceil(), size.height.ceil());
+    let before = SIGN_ROOM + DOT + SIGN_ROOM * 0.6;
+    words.setFrame(rect(before, ((SIGN_HIGH - h) / 2.0).round(), w, h));
+
+    let whole = CALayer::new();
+    let all = rect(0.0, 0.0, before + w + SIGN_ROOM * 1.2, SIGN_HIGH);
+    whole.setBounds(all);
+    let shape = rounded(all, SIGN_HIGH / 2.0);
+    // Dark glass with a thin edge of light, so that it reads on any window.
+    let ground = filled(&shape, &color(NIGHT, 0.94));
+    ground.setShadowColor(Some(&color(DEEP, 1.0)));
+    ground.setShadowOpacity(0.55);
+    ground.setShadowRadius(7.0);
+    ground.setShadowOffset(CGSize::new(0.0, 2.0));
+    whole.addSublayer(&ground);
+    let edge = gradient(&[(0.0, SHINE), (0.35, MIDDLE), (0.7, DEEP), (1.0, LIGHT)]);
+    edge.setFrame(all);
+    let inner = rect(0.5, 0.5, all.size.width - 1.0, SIGN_HIGH - 1.0);
+    let line = CAShapeLayer::new();
+    line.setPath(Some(&rounded(inner, SIGN_HIGH / 2.0)));
+    line.setFillColor(None);
+    line.setStrokeColor(Some(&color(WHITE, 1.0)));
+    line.setLineWidth(1.0);
+    // SAFETY: the mask is in no other tree of layers.
+    unsafe { edge.setMask(Some(&line)) };
+    whole.addSublayer(&edge);
+    let round = rounded(rect(0.0, 0.0, DOT, DOT), DOT / 2.0);
+    let dot = filled(&round, &color(SHINE, 1.0));
+    dot.setFrame(rect(SIGN_ROOM, (SIGN_HIGH - DOT) / 2.0, DOT, DOT));
+    dot.setShadowColor(Some(&color(LIGHT, 1.0)));
+    dot.setShadowOpacity(1.0);
+    dot.setShadowRadius(4.0);
+    dot.setShadowOffset(CGSize::ZERO);
+    whole.addSublayer(&dot);
+    whole.addSublayer(&words);
+    (whole, dot, words)
 }
 
 fn window(mtm: MainThreadMarker, ground: &CALayer) -> Retained<NSWindow> {
@@ -288,8 +365,10 @@ impl Overlay {
         ripple.setLineWidth(1.5);
         ripple.setOpacity(0.0);
         let pointer = pointer();
+        let (sign, dot, words) = sign();
         root.addSublayer(&glow);
         root.addSublayer(&light);
+        root.addSublayer(&sign);
         root.addSublayer(&ripple);
         root.addSublayer(&pointer);
         Self {
@@ -302,10 +381,14 @@ impl Overlay {
             outside,
             ripple,
             pointer,
+            sign,
+            dot,
+            words,
             still,
             turned: 0.0,
             of: None,
             at: None,
+            left: Instant::now(),
         }
     }
 
@@ -336,6 +419,7 @@ impl Overlay {
         // At the edge of the display the ring moves inside, so that no side is lost.
         let (mut left, mut top) = (ROOM - GAP, ROOM - GAP);
         let (mut right, mut bottom) = (ROOM + of.w + GAP, ROOM + of.h + GAP);
+        let mut ceiling = f64::MIN;
         if let Some(screen) = self.window.screen() {
             let (all, free) = (screen.frame(), screen.visibleFrame());
             let x = |x: f64| x - of.x + ROOM;
@@ -343,9 +427,18 @@ impl Overlay {
             left = left.max(x(all.origin.x) + LINE);
             right = right.min(x(all.origin.x + all.size.width) - LINE);
             bottom = bottom.min(y(all.origin.y) - LINE);
-            top = top.max(y(free.origin.y + free.size.height) + LINE);
+            ceiling = y(free.origin.y + free.size.height);
+            top = top.max(ceiling + LINE);
         }
         let ring = rect(left, top, (right - left).max(1.0), (bottom - top).max(1.0));
+        // It sits on the upper side of the ring, and below the menu bar where that is near.
+        let size = self.sign.bounds().size;
+        let middle = (left + right) / 2.0;
+        let high = top.max(ceiling + SIGN_HIGH / 2.0);
+        self.sign
+            .setPosition(CGPoint::new(middle.round(), high.round()));
+        self.sign
+            .setHidden(right - left < size.width * SIGNS_ACROSS);
         let path = rounded(ring, CORNER + GAP);
         self.ring.setPath(Some(&path));
         self.glow.setShadowPath(Some(&path));
@@ -360,6 +453,7 @@ impl Overlay {
         for layer in [&self.ring, &self.outside, &self.ripple] {
             layer.setContentsScale(scale);
         }
+        self.words.setContentsScale(scale);
     }
 
     pub fn appear(&self) {
@@ -368,6 +462,7 @@ impl Overlay {
             // The ring closes in on the window.
             let scale = ns_string!("transform.scale");
             through(&self.root, scale, &[1.025, 1.0], 0.0, 0.6);
+            through(&self.sign, scale, &[0.86, 1.0], 0.0, 0.5);
         }
     }
 
@@ -393,14 +488,15 @@ impl Overlay {
         CATransaction::commit();
     }
 
-    /// The point is counted in the window. None is an act without a place, such as a key.
-    pub fn act(&mut self, at: Option<(f64, f64)>) {
-        if !self.still {
-            self.shine();
-        }
-        let Some((x, y)) = at else { return };
+    /// Sends the pointer to a point, counted in the window. Nothing is pressed yet.
+    pub fn go_to(&mut self, (x, y): (f64, f64)) {
         let to = CGPoint::new(x + ROOM, y + ROOM);
         let before = self.at.replace(to);
+        // It set out for there while the act before was still settling.
+        if before == Some(to) {
+            return;
+        }
+        self.left = Instant::now();
         at_once(|| {
             self.pointer.setPosition(to);
             self.ripple.setPosition(to);
@@ -409,32 +505,46 @@ impl Overlay {
         if self.still {
             return;
         }
-        let opacity = ns_string!("opacity");
         if before.is_none() {
-            through(&self.pointer, opacity, &[0.0, 1.0], 0.0, 0.25);
+            let opacity = ns_string!("opacity");
+            through(&self.pointer, opacity, &[0.0, 1.0], 0.0, ARRIVES);
         }
-        let (x, y) = before.map_or((70.0, 90.0), |from| (from.x - to.x, from.y - to.y));
+        let (x, y) = before.map_or((36.0, 46.0), |from| (from.x - to.x, from.y - to.y));
         approach(&self.pointer, ns_string!("position.x"), x, STIFF.0);
         approach(&self.pointer, ns_string!("position.y"), y, STIFF.1);
         let lean = [0.0, (x / 260.0).clamp(-1.0, 1.0) * LEANS, 0.0];
         let turn = ns_string!("transform.rotation.z");
-        through(&self.pointer, turn, &lean, 0.0, 0.5);
+        through(&self.pointer, turn, &lean, 0.0, 0.24);
+    }
+
+    /// The act goes to the app now. Without a point, such as a key, only the ring tells it.
+    pub fn press(&mut self) {
+        if self.still {
+            return;
+        }
+        self.shine();
+        if self.at.is_none() {
+            return;
+        }
+        let wait = (ARRIVES - self.left.elapsed().as_secs_f64()).max(0.0);
         let scale = ns_string!("transform.scale");
-        through(&self.pointer, scale, &[1.0, 0.84, 1.0], ARRIVES, 0.38);
-        through(&self.ripple, scale, &[0.2, 1.0], ARRIVES + 0.09, 0.65);
-        through(
-            &self.ripple,
-            opacity,
-            &[0.0, 0.9, 0.0],
-            ARRIVES + 0.09,
-            0.65,
-        );
+        through(&self.pointer, scale, &[1.0, 0.82, 1.0], wait, 0.26);
+        through(&self.ripple, scale, &[0.25, 1.0], wait, 0.42);
+        let seen = [0.0, 0.95, 0.0];
+        through(&self.ripple, ns_string!("opacity"), &seen, wait, 0.42);
     }
 
     /// The light runs on around the ring, and the glow swells a little and settles.
     fn shine(&mut self) {
         let glow = [GLOW_AT_REST, 1.0, GLOW_AT_REST];
         through(&self.glow, ns_string!("opacity"), &glow, 0.0, 1.3);
+        through(
+            &self.dot,
+            ns_string!("opacity"),
+            &[1.0, 0.25, 1.0],
+            0.0,
+            1.3,
+        );
         self.turned = (self.turned + RUNS) % TAU;
         let (sin, cos) = self.turned.sin_cos();
         let turn = CGAffineTransform {
