@@ -41,3 +41,8 @@ Fixed before the first run of a comparison, by a commit. What is not in here is 
 - Budget: 80 dollars of model use. By the last trials about 55 are expected.
 - What can be told from this: with 16 tasks only a large difference shows. A small one will read "no difference shown".
 - The apps and the harness are those of an earlier trial, which quiet-hand was repaired after. That may favour it, and is said with the result.
+
+Fixed before the first run, in `2026-12-28-equal/frozen.sha256`: quiet-hand 0.0.8, Cua Driver 0.87.0 (marked as a preview by its makers, as their
+other releases of this program are), agent-desktop 1.4.1, the harness, and by the checksum of its own list the tasks, start states and scoring. The tasks are published after the
+last run, so that nobody who works on quiet-hand has read them before. agent-desktop runs behind `guard.py`, which keeps it to the test app;
+the other two are kept to it by an option of their own. Cua Driver runs with `--pid`, which offers its `computer` tool alone.
