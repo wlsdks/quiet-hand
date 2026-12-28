@@ -25,7 +25,7 @@ pub fn as_text(look: &Look) -> String {
         open.push(part);
     }
     if look.covered {
-        out.push_str("(other windows cover this app whole, so what it shows here may be old)\n");
+        out.push_str("(nobody can see this app now: other windows cover it whole, or it is minimised or on another desktop. What it shows here may be old)\n");
     }
     if look.cut_short {
         out.push_str("(there are more parts than could be read)\n");

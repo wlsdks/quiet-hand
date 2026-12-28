@@ -2,7 +2,7 @@
 
 ```toml
 [dependencies]
-quiet-hand = { git = "https://github.com/wlsdks/quiet-hand", tag = "v0.0.4" }
+quiet-hand = { git = "https://github.com/wlsdks/quiet-hand", tag = "v0.0.5" }
 ```
 
 ```rust
@@ -25,7 +25,7 @@ decides and never presses.
 program that is no app has no identifier, so it is not known as one of these. Otherwise it does the same line by line in JSON: `{"look":true}`, `{"act":"press","part":12}`,
 `{"act":"write","part":{"name":"Name"},"text":"Saw"}`, `{"act":"choose","part":7,"option":"Machine"}`,
 `{"act":"menu","path":["File","Save"]}`. The other acts are `set` (say how a control shall be, such as `"to":"on"`),
-`append`, `mark`, `menu_of` (the menu of a right click), `offer`, `key` and `press_at` (a point of the window, counted
+`append`, `scroll` (until a part is in sight), `mark`, `menu_of` (the menu of a right click), `offer`, `key` and `press_at` (a point of the window, counted
 from its upper left corner); `{"picture":"/path/file.png"}` writes a picture of the app's own window and tells its width
 and height in the same points. For pictures macOS needs the permission to record the screen.
 `--may-borrow-the-front` allows what is said above.

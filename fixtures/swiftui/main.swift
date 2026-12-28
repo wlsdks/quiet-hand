@@ -1,6 +1,6 @@
 import AppKit
 import SwiftUI
-struct State_: Codable { var tools = ["Drill", "Saw", "Level"]; var kind = "Hand tool"; var shared = false; var count = 0; var saved: [String]? }
+struct State_: Codable { var tools = ["Drill", "Saw", "Level"]; var kind = "Hand tool"; var shared = false; var count = 0; var saved: [String]?; var feed = 0; var volume = 3.0; var amount = 2 }
 final class Model: ObservableObject {
   @Published var s = State_() { didSet { write() } }
   func write() { try! JSONEncoder().encode(s).write(to: URL(fileURLWithPath: ProcessInfo.processInfo.environment["STATE"]!), options: .atomic) }
@@ -20,8 +20,11 @@ struct Main: View {
       List(m.s.tools.filter { find.isEmpty || $0.contains(find) }, id: \.self) { t in
         HStack { Text(t); Button("Remove \(t)") { m.s.tools.removeAll { $0 == t } } }
       }
+      ScrollView { LazyVStack { ForEach(1..<100, id: \.self) { n in Text("Entry \(n)").onAppear { m.s.feed = max(m.s.feed, n) } } } }.frame(height: 60)
+      Slider(value: $m.s.volume, in: 0...10, step: 1).accessibilityLabel("Volume")
+      Stepper("Amount", value: $m.s.amount)
       Text(note)
-    }.padding().frame(width: 600, height: 500)
+    }.padding().frame(width: 600, height: 640)
       .sheet(isPresented: $asking) { VStack { Text("Remove every tool?"); Button("Cancel") { asking = false; note = "Kept" }; Button("Remove") { m.s.tools = []; asking = false } }.padding() }
       .onReceive(NotificationCenter.default.publisher(for: .init("save"))) { _ in save() }
   }
@@ -41,7 +44,7 @@ final class App: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     menu.addItem(save)
     for (tag, name) in [(1, "Clear tools"), (2, "Never on")] { let i = NSMenuItem(title: name, action: #selector(clear), keyEquivalent: ""); i.target = self; i.tag = tag; menu.addItem(i) }
     file.submenu = menu; bar.addItem(first); bar.addItem(file); NSApp.mainMenu = bar
-    window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 500), styleMask: [.titled], backing: .buffered, defer: false)
+    window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 640), styleMask: [.titled], backing: .buffered, defer: false)
     window.title = "Sample"; window.contentView = NSHostingView(rootView: Main(m: m))
     window.setFrameOrigin(NSPoint(x: NSScreen.main!.frame.maxX - 3, y: 100)); window.orderBack(nil)
   }

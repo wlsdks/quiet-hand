@@ -32,6 +32,12 @@ final class Drawn: NSView {
   override func acceptsFirstMouse(for _: NSEvent?) -> Bool { true }
   override func mouseDown(with _: NSEvent) { count(what) }
 }
+/// A list of the old kind, whose rows say nothing about scrolling.
+final class Rows: NSObject, NSTableViewDataSource {
+  func numberOfRows(in _: NSTableView) -> Int { 200 }
+  func tableView(_: NSTableView, objectValueFor _: NSTableColumn?, row: Int) -> Any? { "Line \(row + 1)" }
+}
+let rows = Rows()
 final class App: NSObject, NSApplicationDelegate {
   var window: NSWindow!
   func applicationDidFinishLaunching(_: Notification) {
@@ -46,6 +52,9 @@ final class App: NSObject, NSApplicationDelegate {
     all.addSubview(Drawn("Plain", "plain", NSRect(x: 200, y: 20, width: 100, height: 40)))
     all.addSubview(Drawn("Under", "under", NSRect(x: 200, y: 80, width: 100, height: 40)))
     all.addSubview(Drawn("Over", "over", NSRect(x: 200, y: 80, width: 100, height: 40)))
+    let list = NSTableView(), scroll = NSScrollView(frame: NSRect(x: 200, y: 140, width: 180, height: 120))
+    list.addTableColumn(NSTableColumn(identifier: .init("line"))); list.dataSource = rows
+    scroll.documentView = list; scroll.hasVerticalScroller = true; all.addSubview(scroll)
     window.setFrameOrigin(NSPoint(x: NSScreen.main!.frame.maxX - 3, y: 100)); window.orderBack(nil)
     count("")
   }

@@ -43,7 +43,10 @@ chosen apps; `permission(bundle_id, false)` tells which of the two is given.
 - **A way sees what the app shows, no more.** If an app says "Saved" and has not saved, the way believes it. A button
   without a name is known by its place among its like; if two such buttons have changed places, only what follows the press
   tells.
-- **No dragging**, no drawing, no scrolling by a wheel.
-- A window that is minimised or on another desktop was not tried, nor were several displays.
+- **No dragging**, no drawing. While something is dragged macOS follows the real pointer, and that is the person's: it could be dropped in
+  their app. No turn of the wheel either, which an app that is behind does not take; `scroll` asks it to show a part instead.
+- **A minimised window is worked, but a page of Chromium in it stands still.** An act is then told as unknown, never as "nothing changed",
+  and a kept way stops. The window is not brought back, for that would show it to the person. Another desktop and several displays
+  were not tried.
 - It sees and changes what the person could. Text of an app is quoted as data, but a model that reads it can still be
   talked into something. Give it one app, not all of them.

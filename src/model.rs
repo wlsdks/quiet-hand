@@ -126,7 +126,7 @@ pub enum Act {
         text: String,
     },
     /// Says how a part shall be, not how to get there: a checkbox `on` or
-    /// `off`, a pop-up menu on an entry, a field with a text. A part that is
+    /// `off`, a pop-up menu on an entry, a field with a text, a slider on a number. A part that is
     /// so already is left alone. The name of a label means the control after it.
     Set {
         part: Target,
@@ -162,6 +162,11 @@ pub enum Act {
     Choose {
         part: Target,
         option: String,
+    },
+    /// Scrolls until the part is in sight. The last entry of a list brings the next ones,
+    /// where an app loads them only then.
+    Scroll {
+        part: Target,
     },
     /// Runs a command of the menu bar without opening the menu.
     Menu {
@@ -259,6 +264,8 @@ pub enum Refusal {
     Doubtful,
     CannotPress,
     CannotWrite,
+    /// Neither the part nor what holds it can be scrolled.
+    CannotScroll,
     /// The text holds pictures or boxes that read as no letter. Writing it anew
     /// would lose them.
     WouldLose,
@@ -309,12 +316,13 @@ impl std::fmt::Display for Refusal {
             ),
             Self::CannotPress => f.write_str("this part offers no way to press it"),
             Self::CannotWrite => f.write_str("this part takes no text and is no label of a control"),
+            Self::CannotScroll => f.write_str("nothing here can be scrolled to this part"),
             Self::WouldLose => f.write_str(
                 "the text holds boxes or pictures that cannot be read and would be lost; append instead",
             ),
             Self::NoMenu => f.write_str("this part has no menu of its own"),
             Self::NotTaken { now } => {
-                write!(f, "the field did not take the text; it holds {now:?}")
+                write!(f, "it did not take this; it holds {now:?}")
             }
             Self::NoSuchOption {
                 options,
@@ -331,6 +339,19 @@ impl std::fmt::Display for Refusal {
 }
 
 impl std::error::Error for Refusal {}
+
+/// What holds a number: a slider, or a field with arrows.
+pub(crate) fn is_a_number(role: &str) -> bool {
+    matches!(role, "Slider" | "Incrementor")
+}
+
+/// `7`, `7.0` and `07` are one number.
+pub(crate) fn same_number(a: &str, b: &str) -> bool {
+    match (a.trim().parse::<f64>(), b.trim().parse::<f64>()) {
+        (Ok(a), Ok(b)) => (a - b).abs() <= 1e-6 * a.abs().max(1.0),
+        _ => false,
+    }
+}
 
 pub(crate) fn is_a_switch(role: &str) -> bool {
     matches!(role, "CheckBox" | "RadioButton" | "Switch" | "Toggle")
