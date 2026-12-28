@@ -16,7 +16,7 @@ It works them from behind. Your mouse, your keyboard and your front window stay 
 ## Why this one
 
 - **It stays out of your way.** Your pointer does not move, and an app that brings itself to the front is put back at once. A violet ring
-  and a pointer of its own show you where it works.
+  with the words "AI at work" and a pointer of its own show you where it works.
 - **What it did once, it does again without the AI.** A task that worked is kept. The next time no model has to find
   the way: about two seconds in the app. When the app has changed, it stops at that step, and the AI learns the rest anew.
 - **It checks instead of claiming.** It looks again after every press and tells what the app shows now. If it cannot tell, it says so.
@@ -46,7 +46,7 @@ curl -fsSL https://raw.githubusercontent.com/wlsdks/quiet-hand/main/install.sh |
 Or build it yourself with [Rust](https://rustup.rs):
 
 ```sh
-cargo install --locked --git https://github.com/wlsdks/quiet-hand --tag v0.0.8
+cargo install --locked --git https://github.com/wlsdks/quiet-hand --tag v0.0.9
 ```
 
 **2. Connect it, and name the apps it may use.** `quiet-hand apps` tells what yours are called.
@@ -106,7 +106,7 @@ three do nearly everything. [All figures, and what was missed](docs/measured.md)
 
 ## Not yet
 
-- **macOS only**, tried on macOS 27.3 with Apple silicon alone.
+- **macOS only**, tried on macOS 27.3 with Apple silicon alone. [Trials on Windows and Linux](trials/2026-12-28-other-systems.md) tell what is possible there.
 - **Dragging works only where the app does it itself**, as many boards and drawings do. Where an app begins a drag of the system, it
   could land in your own app, so it is called off. A window on another desktop was not tried, and of one that is minimised it often cannot tell what an act did. It says so then.
 - **A covered window of some apps moves a little**, so that a corner shows, because they stop drawing while covered. It goes back afterwards.

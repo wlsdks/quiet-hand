@@ -2,6 +2,16 @@
 
 Versions are 0.0.x for now: any of them may change the interface.
 
+## 0.0.9 (2026-12-28)
+
+- Several `acts` in one call can go on through a dialog: `then` names a text the act is to bring, and the next one waits for it. If
+  something else comes up, nothing more is pressed. With `if` an act is done only when the app shows a text. On the sample with a dialog
+  a task took 1.4 s less in the mean of 8 runs each; over all three kinds of task no gain was shown for certain.
+- A message that an app showed only for a moment, such as "The disk is full", is told with the next answer, if the app tells macOS of it.
+  `Hand::heard` gives it to a program.
+- The ring says "AI at work", in Korean "AI 사용 중".
+- The sign of a press comes when the press is made. It came up to 0.4 s late, and even while the person was still being asked.
+
 ## 0.0.8 (2026-12-28)
 
 - The person is asked before something is sent, deleted, paid or published, by an alert of macOS that no hand can press. This is on from
