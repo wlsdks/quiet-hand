@@ -4,14 +4,21 @@
 mod serve;
 
 #[cfg(target_os = "macos")]
+const LOG_TOLD: usize = 50;
+
+#[cfg(target_os = "macos")]
 const USAGE: &str = "\
 quiet-hand mcp --app <name> [--app <name> …]   serve an AI app over MCP, for these apps only
 quiet-hand apps                                the apps that are open, by the names --app takes
+quiet-hand check                               whether everything is ready, and what is missing
+quiet-hand log                                 what was done of late
 quiet-hand <pid>                               serve a script, one JSON request per line
 quiet-hand --version
 
 --app-that-runs-code <name>   as --app, for an app such as Blender that can run any code: who presses
                               it can do anything on this Mac
+--look-only <name>       an app that may be read and never pressed
+--do-not-ask             send, delete, pay and publish without asking the person first
 --no-marks               no light around the app that is worked, and no pointer
 --may-borrow-the-front   an app may be in front for a moment, for a command that is off otherwise";
 
@@ -30,12 +37,19 @@ fn main() -> std::process::ExitCode {
     let mut marks = true;
     let mut apps = Vec::new();
     let mut that_run_code = Vec::new();
+    let mut to_look_at = Vec::new();
+    let mut asks = true;
     let mut rest = Vec::new();
     let mut words = std::env::args().skip(1);
     while let Some(word) = words.next() {
         match word.as_str() {
             "--may-borrow-the-front" => borrow = true,
             "--no-marks" => marks = false,
+            "--do-not-ask" => asks = false,
+            "--look-only" => match words.next() {
+                Some(app) => to_look_at.push(app),
+                None => return wrong("--look-only needs a name"),
+            },
             "--app" => match words.next() {
                 Some(app) => apps.push(app),
                 None => return wrong("--app needs a name"),
@@ -59,17 +73,28 @@ fn main() -> std::process::ExitCode {
             on_a_signal(move || closing.close());
             let apps = Allowed::new(apps)
                 .and_what_runs_code(that_run_code)
+                .and_to_look_at(to_look_at)
                 .pinned();
             let mut tools = tools::MacApps::new(apps, store, halt, borrow);
             if marks {
                 tools.show_marks();
             }
+            tools.asks = asks;
             tools.wake_the_open_ones();
+            // The first picture that is read would wait for it, up to two minutes.
+            if quiet_hand::may_see_the_screen() {
+                std::thread::spawn(quiet_hand::get_reader_ready);
+            }
             let input = std::io::BufReader::new(std::io::stdin());
             mcp::serve(&mut tools, &door, requests, input, std::io::stdout());
         }
         // Started by the server itself, and ends with it.
         ["marks"] => quiet_hand::draw_marks(std::io::stdin()),
+        ["check"] => return check(),
+        ["log"] => match Store::open() {
+            Ok(store) => println!("{}", store.told(LOG_TOLD)),
+            Err(error) => return failed(&error.to_string()),
+        },
         ["apps"] => println!("{}", tools::open_apps()),
         ["--version" | "-V"] => println!("quiet-hand {}", env!("CARGO_PKG_VERSION")),
         ["--help" | "-h"] => println!("{USAGE}"),
@@ -91,6 +116,54 @@ fn main() -> std::process::ExitCode {
         _ => return wrong("say what to do"),
     }
     0.into()
+}
+
+/// Tells the person what works and what is missing, and asks macOS for nothing.
+#[cfg(target_os = "macos")]
+fn check() -> std::process::ExitCode {
+    let line = |ok: bool, good: &str, bad: &str| {
+        println!(
+            "{} {}",
+            if ok { "ok  " } else { "--  " },
+            if ok { good } else { bad }
+        )
+    };
+    println!(
+        "quiet-hand {}, started by the app you see this in; that app needs the permissions",
+        env!("CARGO_PKG_VERSION")
+    );
+    let hand = quiet_hand::permission_at_all(false);
+    line(
+        hand,
+        "it may read and press apps",
+        "it may not reach apps yet: System Settings, Privacy & Security, Accessibility, switch on the app that starts it",
+    );
+    let eye = quiet_hand::may_see_the_screen();
+    line(
+        eye,
+        "it may take pictures of windows",
+        "no pictures: System Settings, Privacy & Security, Screen & System Audio Recording. Only needed for what is drawn",
+    );
+    if eye {
+        eprintln!(
+            "      getting ready to read pictures; the first time that takes up to two minutes"
+        );
+        let ready = quiet_hand::get_reader_ready();
+        line(
+            ready.is_ok(),
+            "it can read text in pictures",
+            "macOS could not get ready to read pictures; try again later",
+        );
+    }
+    line(
+        serve::store::Store::open().is_ok(),
+        "its own folder can be written",
+        "its own folder cannot be written",
+    );
+    println!(
+        "What the AI reads in an app goes to the maker of your AI. quiet-hand itself sends nothing anywhere."
+    );
+    if hand { 0.into() } else { 1.into() }
 }
 
 /// Asked to end, the program puts windows back first. Call it before any thread starts:

@@ -25,6 +25,7 @@ use crate::{
     Act, Asked, Key, Look, Outcome, Part, Refusal, Report, Target, difference,
     model::{is_a_number, is_a_switch, same_number},
     way::{self, Done},
+    weighty::{self, is_weighty},
 };
 
 const MOST_PARTS: usize = 5_000;
@@ -96,6 +97,9 @@ struct Aim {
     behind: bool,
 }
 
+/// Puts the words of an act to the person, and tells whether they agree.
+pub type Asks = Box<dyn Fn(&str) -> bool + Send>;
+
 /// A hand on one running app.
 pub struct Hand {
     pub(super) app: Element,
@@ -157,6 +161,13 @@ pub struct Hand {
     /// of each act. Whoever sets `halt` and then finds this false, both with `SeqCst`, knows
     /// that nothing of the act goes out any more.
     pub sent: Arc<AtomicBool>,
+    /// Is asked before anything is done that a person would want to know of, such as sending or
+    /// deleting, with the words the app has for it. False, and it is not done.
+    pub ask: Option<Asks>,
+    /// Nothing is done in the app; it can only be looked at.
+    pub look_only: bool,
+    /// What a picture shows at the point that is pressed next, if somebody has read it.
+    pub drawn: Option<String>,
     /// Refuse to act while the person has the app in front.
     pub leave_front_app_alone: bool,
     /// Some apps switch their commands off unless they are in front. With this
@@ -231,6 +242,9 @@ impl Hand {
             marks: None,
             halt: Arc::default(),
             sent: Arc::default(),
+            ask: None,
+            look_only: false,
+            drawn: None,
             leave_front_app_alone: true,
             may_borrow_the_front: false,
             may_move_the_window: true,
@@ -310,6 +324,36 @@ impl Hand {
             let frame = part.and_then(|part| ax::frame(part));
             self.mark_at(frame.map(|(x, y, w, h)| (x + w / 2.0, y + h / 2.0)));
         }
+    }
+
+    /// Goes on only if the person agrees, where there is something to agree to.
+    fn agreed(&self, to: Option<String>) -> Result<(), Refusal> {
+        match (&self.ask, to) {
+            (Some(ask), Some(to)) if !ask(&to) => Err(Refusal::NotAgreed { to }),
+            _ => Ok(()),
+        }
+    }
+
+    /// The same for a command that is known by its words alone.
+    fn agreed_by_name(&self, command: Option<&String>) -> Result<(), Refusal> {
+        self.agreed(command.filter(|c| is_weighty(c)).cloned())
+    }
+
+    /// And for a point of the screen: what lies there, or what is drawn there. The app is not
+    /// asked what lies there, for Chromium now and then names what is around it instead.
+    fn agreed_at(&self, look: &Look, (x, y): (f64, f64)) -> Result<(), Refusal> {
+        let holds_it = |id: &u32| {
+            let frame = self.parts.get(id).and_then(|e| ax::frame(e));
+            // One that does not tell its place may lie there.
+            frame.is_none_or(|(left, top, w, h)| {
+                (left..=left + w).contains(&x) && (top..=top + h).contains(&y)
+            })
+        };
+        let pressable = look.parts.iter().filter(|p| p.pressable);
+        let mut there = pressable.filter_map(|p| Some((p.id, weighty::press(look, p.id)?)));
+        let there = there.find(|(id, _)| holds_it(id)).map(|(_, to)| to);
+        let drawn = || self.drawn.clone().filter(|d| is_weighty(d));
+        self.agreed(there.or_else(drawn))
     }
 
     fn mark_at(&self, at: Option<(f64, f64)>) {
@@ -466,6 +510,9 @@ impl Hand {
     }
 
     fn act_now(&mut self, act: &Act) -> Result<Report, Refusal> {
+        if self.look_only {
+            return Err(Refusal::LookOnly);
+        }
         let started = Instant::now();
         self.persons_app = ax::in_front_beside(self.pid);
         self.sent.store(false, Ordering::SeqCst);
@@ -509,6 +556,7 @@ impl Hand {
                 self.mark(Some(&element));
                 meant = Some(part.id);
                 blind = part.doubtful;
+                self.agreed(weighty::press(&before, part.id))?;
                 self.press(&part, &element)?;
             }
             Act::PressAt { x, y, twice } => {
@@ -516,17 +564,19 @@ impl Hand {
                 let window = window.ok_or(Refusal::NoSuchPart)?;
                 let at = (window.frame.x + x, window.frame.y + y);
                 self.mark_at(Some(at));
+                self.agreed_at(&before, at)?;
                 self.click(at, if *twice { 2 } else { 1 })?;
             }
             Act::Drag { part, onto } => {
                 let (part, element) = self.find_any(&before, part)?;
-                let (_, there) = self.find_any(&before, onto)?;
+                let (target, there) = self.find_any(&before, onto)?;
                 self.mark(Some(&element));
                 meant = Some(part.id);
                 let middle = |e: &Element| {
                     let (x, y, w, h) = ax::frame(e).ok_or(Refusal::CannotPress)?;
                     Ok((x + w / 2.0, y + h / 2.0))
                 };
+                self.agreed_by_name(Some(&target.name))?;
                 self.drag(middle(&element)?, middle(&there)?)?;
                 several = true;
             }
@@ -534,6 +584,7 @@ impl Hand {
                 let window = foremost_window(self.pid).ok_or(Refusal::NoSuchPart)?;
                 let on_screen = |x: &f64, y: &f64| (window.frame.x + x, window.frame.y + y);
                 self.mark_at(Some(on_screen(x, y)));
+                self.agreed_at(&before, on_screen(to_x, to_y))?;
                 self.drag(on_screen(x, y), on_screen(to_x, to_y))?;
             }
             Act::Select { parts } => {
@@ -553,6 +604,9 @@ impl Hand {
                 let (part, element) = self.find_control(&before, part, to)?;
                 self.mark(Some(&element));
                 meant = Some(part.id);
+                if part.role == "PopUpButton" {
+                    self.agreed_by_name(Some(to))?;
+                }
                 self.set(&before, &part, &element, to)?;
                 aim = Some(Aim::whole(part, to));
             }
@@ -578,12 +632,14 @@ impl Hand {
                 let (part, element) = self.find(&before, part, |_| true)?;
                 self.mark(Some(&element));
                 meant = Some(part.id);
+                self.agreed_by_name(path.last())?;
                 self.menu_of(&before, &element, path)?;
             }
             Act::Offer { part, name } => {
                 let (part, element) = self.find(&before, part, |p| p.offers.contains(name))?;
                 self.mark(Some(&element));
                 meant = Some(part.id);
+                self.agreed_by_name(Some(name))?;
                 self.offer(&element, name)?;
             }
             Act::Scroll { part } => {
@@ -598,18 +654,26 @@ impl Hand {
                 blind = matches!(key, Key::Space | Key::Enter)
                     && before.parts.iter().any(|p| p.focused && p.doubtful);
                 meant = before.parts.iter().rfind(|p| p.focused).map(|p| p.id);
+                self.agreed(match key {
+                    Key::Enter => weighty::enter(&before),
+                    Key::Delete => weighty::delete(&before),
+                    Key::Space => meant.and_then(|id| weighty::press(&before, id)),
+                    _ => None,
+                })?;
                 self.key(*key)?;
             }
             Act::Choose { part, option } => {
                 let (part, element) = self.find(&before, part, |p| p.pressable)?;
                 self.mark(Some(&element));
                 meant = Some(part.id);
+                self.agreed_by_name(Some(option))?;
                 self.choose(&before, &part, &element, option)?;
                 // A menu of commands shows no choice of its own.
                 aim = part.value.is_some().then(|| Aim::whole(part, option));
             }
             Act::Menu { path } => {
                 self.mark(None);
+                self.agreed_by_name(path.last())?;
                 self.menu(path)?;
             }
         }
