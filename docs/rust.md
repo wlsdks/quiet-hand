@@ -2,7 +2,7 @@
 
 ```toml
 [dependencies]
-quiet-hand = { git = "https://github.com/wlsdks/quiet-hand", tag = "v0.0.8" }
+quiet-hand = { git = "https://github.com/wlsdks/quiet-hand", tag = "v0.0.9" }
 ```
 
 ```rust

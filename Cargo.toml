@@ -1,6 +1,6 @@
 [package]
 name = "quiet-hand"
-version = "0.0.8"
+version = "0.0.9"
 edition = "2024"
 rust-version = "1.101"
 description = "Look at and press a Mac app from behind, without taking the person's mouse, keyboard or front window"
@@ -35,12 +35,12 @@ serde_json = "1"
 [target.'cfg(target_os = "macos")'.dependencies]
 libc = { version = "0.2", optional = true }
 objc2 = { version = "0.6.5", optional = true }
-objc2-app-kit = { version = "0.3.2", optional = true, default-features = false, features = ["std", "NSAccessibility", "NSApplication", "NSColor", "NSEvent", "NSGraphics", "NSGraphicsContext", "NSPasteboard", "NSResponder", "NSRunningApplication", "NSScreen", "NSView", "NSWindow", "NSWorkspace", "objc2-core-foundation", "libc", "objc2-core-graphics", "objc2-quartz-core"] }
+objc2-app-kit = { version = "0.3.2", optional = true, default-features = false, features = ["std", "NSAccessibility", "NSApplication", "NSColor", "NSEvent", "NSFont", "NSFontDescriptor", "NSGraphics", "NSGraphicsContext", "NSPasteboard", "NSResponder", "NSRunningApplication", "NSScreen", "NSView", "NSWindow", "NSWorkspace", "objc2-core-foundation", "libc", "objc2-core-graphics", "objc2-quartz-core"] }
 objc2-application-services = { version = "0.3.2", optional = true, default-features = false, features = ["std", "HIServices", "AXUIElement", "AXError", "AXAttributeConstants", "AXValue", "AXValueConstants", "libc"] }
-objc2-core-foundation = { version = "0.3.2", optional = true, default-features = false, features = ["std", "CFArray", "CFBase", "CFDictionary", "CFNumber", "CFString", "CFURL", "CFAttributedString", "CFCGTypes", "CFDate", "CFLocale", "CFUserNotification"] }
+objc2-core-foundation = { version = "0.3.2", optional = true, default-features = false, features = ["std", "CFArray", "CFBase", "CFDictionary", "CFNumber", "CFString", "CFURL", "CFAttributedString", "CFCGTypes", "CFDate", "CFLocale", "CFRunLoop", "CFUserNotification"] }
 objc2-core-graphics = { version = "0.3.2", optional = true, default-features = false, features = ["std", "CGEvent", "CGEventSource", "CGEventTypes", "CGDirectDisplay", "CGError", "CGRemoteOperation", "CGWindow", "libc"] }
 objc2-foundation = { version = "0.3.2", optional = true, default-features = false, features = ["std", "NSArray", "NSBundle", "NSData", "NSDate", "NSDictionary", "NSError", "NSGeometry", "NSProcessInfo", "NSRunLoop", "NSString", "NSURL", "NSValue"] }
-objc2-quartz-core = { version = "0.3.2", optional = true, default-features = false, features = ["std", "CABase", "CALayer", "CAShapeLayer", "CAGradientLayer", "CAAnimation", "CATransaction", "CAMediaTiming", "CAMediaTimingFunction", "CAFrameRateRange", "objc2-core-foundation", "objc2-core-graphics"] }
+objc2-quartz-core = { version = "0.3.2", optional = true, default-features = false, features = ["std", "CABase", "CALayer", "CAShapeLayer", "CATextLayer", "CAGradientLayer", "CAAnimation", "CATransaction", "CAMediaTiming", "CAMediaTimingFunction", "CAFrameRateRange", "objc2-core-foundation", "objc2-core-graphics"] }
 objc2-vision = { version = "0.3.2", optional = true, default-features = false, features = ["std", "VNDefines", "VNObservation", "VNRecognizeTextRequest", "VNRequest", "VNRequestHandler", "VNRequestRevisionProviding", "VNTypes", "objc2-core-foundation"] }
 
 [lints.rust]

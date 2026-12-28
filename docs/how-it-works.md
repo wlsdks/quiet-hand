@@ -13,6 +13,8 @@
 - **It looks again after every act.** An app often answers "done" and has done nothing. The answer holds what the app
   shows differently afterwards (`changed`, `nothing_changed`, `unknown`) and whether it is now as asked (`so`,
   `not_so` with what it holds instead, or `unknown`). It never says that something works.
+- **It hears what is said in passing.** A message can come and be gone between two looks. Apps tell macOS of some of them, for people who
+  cannot see the screen, and the next answer passes them on. An app that tells nothing may still have changed, so silence counts for nothing.
 - **It says when it does not know.** Some pages hide the real switch and draw another one, and the two disagree. Such
   a part reads "unknown", `set` refuses it, and a picture shows its state.
 - **It refuses with a reason.** A part that is switched off, a name that two parts share, an entry a menu does not

@@ -24,9 +24,64 @@ impl Change {
     /// what a page draws like one. That takes the focus to itself, or what was there
     /// before cannot be reached any more. `focus` is the part that has it now.
     pub fn takes_over(&self, focus: Option<u32>) -> bool {
-        let window = |p: &Part| matches!(p.role.as_str(), "Window" | "Sheet" | "Dialog");
-        self.new.iter().any(|p| window(p) || Some(p.id) == focus) || self.gone.len() > MOST_GONE
+        self.new
+            .iter()
+            .any(|p| is_a_window(p) || Some(p.id) == focus)
+            || self.gone.len() > MOST_GONE
     }
+}
+
+/// How it stands with a text that an act was to bring.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Awaited {
+    /// It is new, and every window that came up holds it.
+    Here,
+    NotYet,
+    /// A window came up that does not hold it, so it is another one than was thought.
+    Other(Vec<Part>),
+}
+
+/// Whether what is new since `before` is what somebody counted on. A text that was there
+/// already proves nothing, and one beside an unknown window does not make that window known.
+pub fn awaited(before: &Look, now: &Look, text: &str) -> Awaited {
+    let change = difference(before, now);
+    let reads = |p: &Part| part_reads(p, text);
+    let fresh = |p: &Part| {
+        change.new.iter().any(|n| n.id == p.id && reads(n))
+            || (change.changed.iter()).any(|(was, is)| is.id == p.id && !reads(was) && reads(is))
+    };
+    let known = |id: u32| before.parts.iter().any(|p| p.id == id);
+    let mut other = Vec::new();
+    for (at, part) in now.parts.iter().enumerate() {
+        // By its number and not by `change`, which leaves out a window without a name.
+        if !is_a_window(part) || known(part.id) {
+            continue;
+        }
+        let inner = now.parts[at + 1..].iter();
+        let mut whole = vec![part];
+        whole.extend(inner.take_while(|p| p.depth > part.depth));
+        if !whole.iter().any(|p| reads(p)) {
+            other.extend(whole.into_iter().cloned());
+        }
+    }
+    if !other.is_empty() {
+        Awaited::Other(other)
+    } else if now.parts.iter().any(fresh) {
+        Awaited::Here
+    } else {
+        Awaited::NotYet
+    }
+}
+
+/// Whether a part shows a text, in whatever case.
+pub fn part_reads(part: &Part, text: &str) -> bool {
+    let text = text.trim().to_lowercase();
+    let told = [Some(&part.name), part.value.as_ref(), part.beside.as_ref()];
+    (told.into_iter().flatten()).any(|t| t.to_lowercase().contains(&text))
+}
+
+fn is_a_window(part: &Part) -> bool {
+    matches!(part.role.as_str(), "Window" | "Sheet" | "Dialog")
 }
 
 type Shown<'a> = (&'a str, &'a str, Option<&'a str>, bool, bool);
@@ -157,5 +212,44 @@ mod tests {
         let before = look(vec![part(1, "TextField", "Name", None)]);
         let after = look(vec![focused, part(2, "Group", "", None)]);
         assert!(difference(&before, &after).is_empty());
+    }
+
+    #[test]
+    fn what_was_awaited_has_to_be_new_and_in_the_window_that_came_up() {
+        let at = |depth, p: Part| Part { depth, ..p };
+        let base = [
+            part(1, "Window", "Tools", None),
+            at(1, part(2, "Text", "Ready", None)),
+        ];
+        let with = |more: Vec<Part>| look(base.iter().cloned().chain(more).collect());
+        let asks = |id, text: &str| {
+            [
+                at(1, part(id, "Dialog", "", None)),
+                at(2, part(id + 1, "Text", text, None)),
+            ]
+        };
+        let before = with(vec![]);
+        assert_eq!(awaited(&before, &before, "ready"), Awaited::NotYet);
+        let sure = with(asks(3, "Remove every tool?").into());
+        assert_eq!(awaited(&before, &sure, "remove every"), Awaited::Here);
+        // The text is new, but a second window came up that nobody counted on.
+        let both = [asks(3, "Remove every tool?"), asks(5, "The disk is full")].concat();
+        let Awaited::Other(other) = awaited(&before, &with(both), "remove every") else {
+            panic!("an unknown window was taken for known");
+        };
+        assert!(other.iter().any(|p| p.name == "The disk is full"));
+        // Beside a window it does not make that window known either.
+        let mut beside = vec![at(1, part(9, "Text", "Saved", None))];
+        beside.extend(asks(5, "The disk is full"));
+        assert!(matches!(
+            awaited(&before, &with(beside), "saved"),
+            Awaited::Other(_)
+        ));
+        let mut empty = vec![at(1, part(9, "Text", "Saved", None))];
+        empty.push(at(1, part(5, "Dialog", "", None)));
+        assert!(matches!(
+            awaited(&before, &with(empty), "saved"),
+            Awaited::Other(_)
+        ));
     }
 }
