@@ -47,7 +47,7 @@ other releases of this program are), agent-desktop 1.4.1, the harness, and by th
 last run, so that nobody who works on quiet-hand has read them before. agent-desktop runs behind `guard.py`, which keeps it to the test app;
 the other two are kept to it by an option of their own. Cua Driver runs with `--pid`, which offers its `computer` tool alone.
 
-**Added at 15:46, during round 1**, with 27 runs seen as passed or missed and none looked into: other work on the same Mac, some of it on quiet-hand
+**Added at 15:46, during round 1**, when 41 runs were over. Some had been seen as passed or missed, none looked into: other work on the same Mac, some of it on quiet-hand
 itself, brought its load to 69. The order of the tools is shuffled, so that hits all of them, but not evenly in each task. So from
 now on the load is written down every ten seconds. A run that reached the limit of 300 s while the load was over twice the number of cores is
 done again, and with it the same task and round of the other two tools; both results are published, and the later one counts. Times are told
