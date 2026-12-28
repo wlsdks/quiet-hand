@@ -25,8 +25,7 @@
 ## The permission
 
 macOS charges the permission to the app that started the program. If that is a terminal, every command started there has it
-too; an AI app that can also run commands could then reach any app without this program and its rules. An app of its own that
-holds the permission alone is the next step. Until then, give it to an app that does nothing else, if you can, and take it
+too; an AI app that can also run commands could then reach any app without this program and its rules. Give it to an app that does nothing else, if you can, and take it
 back when you do not need it. From macOS 27.3 on it can be limited to
 chosen apps; `permission(bundle_id, false)` tells which of the two is given.
 

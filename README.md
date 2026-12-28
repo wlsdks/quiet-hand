@@ -37,8 +37,13 @@ Asked through Claude Code, a kept task took one call and
 
 You need a Mac with Apple silicon and an AI app that takes MCP servers, such as Claude Code or Codex.
 
-**1. Install** with [Rust](https://rustup.rs), or take the program from [Releases](https://github.com/wlsdks/quiet-hand/releases)
-(Apple has not notarized it yet, so macOS warns about a copy from a browser):
+**1. Install.** This puts the newest release into `~/.local/bin` and checks its checksum. [Read it first](install.sh), if you like:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/wlsdks/quiet-hand/main/install.sh | sh
+```
+
+Or build it yourself with [Rust](https://rustup.rs):
 
 ```sh
 cargo install --locked --git https://github.com/wlsdks/quiet-hand --tag v0.0.5
@@ -111,8 +116,9 @@ three do nearly everything. [All figures, and what was missed](docs/measured.md)
 - [Use it in Rust](docs/rust.md): the crate, the same in JSON lines, and the checks
 - [Measured](docs/measured.md): every figure with its trial
 - [What changed](CHANGELOG.md): version by version
+- [Taking part](CONTRIBUTING.md), and how to [report a security hole](SECURITY.md)
 
-Found an app it cannot work? [Open an issue](https://github.com/wlsdks/quiet-hand/issues) with the app, its version and what you asked. That is how it gets better.
+Found an app it cannot work? [Open an issue](https://github.com/wlsdks/quiet-hand/issues/new/choose) with the app, its version and what you asked. That is how it gets better.
 
 ## Licence
 

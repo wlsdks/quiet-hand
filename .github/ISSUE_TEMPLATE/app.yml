@@ -1,0 +1,22 @@
+name: An app it cannot work
+description: It did not find, read or press something, or told it wrong
+body:
+  - type: markdown
+    attributes:
+      value: Please leave out what is private. A look holds the texts of the app.
+  - type: input
+    id: app
+    attributes: { label: App and its version, placeholder: Kanri 0.8.1 }
+    validations: { required: true }
+  - type: textarea
+    id: asked
+    attributes: { label: What you asked for }
+    validations: { required: true }
+  - type: textarea
+    id: happened
+    attributes: { label: What happened instead, description: The answer of the tool helps most }
+    validations: { required: true }
+  - type: input
+    id: versions
+    attributes: { label: quiet-hand and macOS, description: "quiet-hand --version, and sw_vers", placeholder: "0.0.5, macOS 27.3" }
+    validations: { required: true }
