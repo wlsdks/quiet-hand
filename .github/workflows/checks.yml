@@ -11,6 +11,11 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
+      - name: The docs install the version in Cargo.toml
+        run: |
+          now="v$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+          grep -q -- "--tag $now\$" README.md
+          grep -q "tag = \"$now\"" docs/rust.md
       # The version stands in rust-toolchain.toml.
       - run: rustup toolchain install
       - run: cargo fmt --check

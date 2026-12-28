@@ -134,6 +134,24 @@ impl Store {
         self.0.join(format!("moment-{}.{kind}", std::process::id()))
     }
 
+    /// The turn on one app, for as long as the file is held; it ends with the program too.
+    /// `None` if another AI session has it: two hands would undo what the other sees.
+    pub fn turn(&self, bundle_id: &str) -> io::Result<Option<fs::File>> {
+        let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '.');
+        let id = bundle_id.replace(|c| !plain(c), "_").to_lowercase();
+        let file = OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .mode(0o600)
+            .open(self.0.join(format!("turn-{id}.lock")))?;
+        match file.try_lock() {
+            Ok(()) => Ok(Some(file)),
+            Err(fs::TryLockError::WouldBlock) => Ok(None),
+            Err(fs::TryLockError::Error(error)) => Err(error),
+        }
+    }
+
     /// A log that cannot be written stops no work.
     fn note(&self, log: &str, mut what: Value) {
         let now = SystemTime::now().duration_since(UNIX_EPOCH);
@@ -214,6 +232,18 @@ mod tests {
         assert_eq!(store.ways().unwrap().len(), 1);
         let file = fs::metadata(store.0.join("ways/새 보드.json")).unwrap();
         assert_eq!(file.permissions().mode() & 0o777, 0o600);
+        fs::remove_dir_all(&store.0).unwrap();
+    }
+
+    #[test]
+    fn one_session_at_a_time_works_an_app() {
+        let store = store("turn");
+        let mine = store.turn("com.apple.Notes").unwrap();
+        assert!(mine.is_some());
+        assert!(store.turn("com.apple.notes").unwrap().is_none());
+        assert!(store.turn("com.apple.reminders").unwrap().is_some());
+        drop(mine);
+        assert!(store.turn("com.apple.Notes").unwrap().is_some());
         fs::remove_dir_all(&store.0).unwrap();
     }
 

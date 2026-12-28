@@ -13,7 +13,7 @@ mod words;
 
 use serde::Serialize;
 
-pub use apps::{App, installed, open, running, running_in_sight};
+pub use apps::{App, bundle_id_of, installed, open, running, running_in_sight};
 pub use hand::{Hand, wake};
 pub use marks::{Doing, Marks, draw as draw_marks};
 pub use picture::{Pictured, picture, pictured};

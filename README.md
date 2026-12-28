@@ -41,7 +41,7 @@ You need a Mac with Apple silicon and an AI app that takes MCP servers, such as 
 (Apple has not notarized it yet, so macOS warns about a copy from a browser):
 
 ```sh
-cargo install --locked --git https://github.com/wlsdks/quiet-hand --tag v0.0.2
+cargo install --locked --git https://github.com/wlsdks/quiet-hand --tag v0.0.3
 ```
 
 **2. Connect it, and name the apps it may use.** `quiet-hand apps` tells what yours are called.
@@ -67,13 +67,15 @@ Now ask, in your own words:
 ## Safe by default
 
 - **Nothing is open at the start.** An app you did not name is not even read, and the AI cannot add one.
-- **Some apps stay shut even if you name them**: terminals, code editors, System Settings, password stores, remote computers and AI apps.
+- **Some apps stay shut even if you name them**: the Finder (from the version after 0.0.3 on), terminals, code editors, System Settings, password stores, remote computers and AI apps.
   [The list](src/never.rs) cannot know every such app.
 - **An app like Blender asks for a second word.** It is made for something else and can run any code, so you name it with
   `--app-that-runs-code "Blender"`: whoever presses it can do anything on your Mac.
 - **Passwords are neither read nor written.**
 - **It stops rather than guess**: when two buttons share a name, a dialog comes up that was not there before, or you go to the app yourself.
 - **You can read what it did** in `~/Library/Application Support/quiet-hand/acts.jsonl`. Of what it typed only the length is kept.
+  The names of the parts it pressed are in it, and such a name can hold what an earlier session typed.
+- **One AI session at a time works an app**, from the version after 0.0.3 on. A second one is told to wait until the first has ended or has rested for a minute.
 - **It sends nothing anywhere.** What the AI reads in an app does go to the maker of your AI.
 
 What it cannot do is keep an AI from being talked into something by a text inside an app you opened to it. Name few apps.

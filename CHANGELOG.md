@@ -2,6 +2,16 @@
 
 Versions are 0.0.x for now: any of them may change the interface.
 
+## Not released yet
+
+- The Finder and the launcher of macOS stay shut: they start any app or script, a terminal among them. So do Rancher Desktop,
+  Docker Desktop, OrbStack and more editors. Godot, Unity, Fork and RStudio take `--app-that-runs-code`.
+- `quiet-hand <pid>` asks the same list. Before, it pressed whatever process it was given.
+- Two AI sessions no longer work one app at the same time. The second is told so.
+- `look` takes `find`: only the parts that hold a text, with their whole row. An answer ends at 40,000 letters and says what is left out.
+- What a kept way typed is kept out of the log like the rest, and 500 texts are remembered for that instead of 50.
+- `bundle_id_of` tells a program that builds on this which app a process is.
+
 ## 0.0.3 (2026-12-27)
 
 - Blender can be opened to an AI again. It can run any code, so it takes a word of its own, `--app-that-runs-code "Blender"`, and

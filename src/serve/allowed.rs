@@ -2,7 +2,7 @@
 
 use std::sync::OnceLock;
 
-use quiet_hand::{App, installed, never, running, runs_code};
+use quiet_hand::{App, bundle_id_of, installed, never, running, runs_code};
 
 /// An app the person has named. Once it is known which one that is, no other app of the
 /// same name is taken for it.
@@ -142,6 +142,20 @@ impl Allowed {
             }),
         }
     }
+}
+
+/// Whether a script may have this process. By its number too, what stays shut stays shut.
+pub fn by_number(pid: i32, may_run_code: bool) -> Result<(), Closed> {
+    // A program that is no app has no identifier to know it by.
+    let Some(id) = bundle_id_of(pid) else {
+        return Ok(());
+    };
+    let named = Named {
+        name: id.clone(),
+        bundle_id: OnceLock::new(),
+        may_run_code,
+    };
+    named.is_open(&id, || id.clone())
 }
 
 fn same(a: &str, b: &str) -> bool {

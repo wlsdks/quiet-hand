@@ -212,6 +212,8 @@ fn a_way_that_stops_is_learned_anew() {
     println!("{}", hand.call("go_way", go("줄자")).unwrap());
     println!("the way learned anew: {} ms", started.elapsed().as_millis());
     assert!(room.saved().contains(&"줄자".into()));
+    // A button bears what the way typed.
+    hand.call("press", json!({"part": "Remove 줄자"})).unwrap();
 
     let picture = hand.ask("tools/call", &json!({"name": "picture", "arguments": {}}));
     println!("picture: {}", picture["result"]["content"][0]["type"]);
@@ -222,7 +224,7 @@ fn a_way_that_stops_is_learned_anew() {
         .collect();
     assert!(left.is_empty(), "{left:?}");
     let log = fs::read_to_string(room.0.join("acts.jsonl")).unwrap();
-    assert!(!log.contains("렌치"), "{log}");
+    assert!(!log.contains("렌치") && !log.contains("줄자"), "{log}");
 }
 
 /// A dialog can be late: the page says "Working" at once and asks a moment later. A row of
@@ -320,6 +322,59 @@ fn what_an_allowed_app_does_not_open() {
     let act = quiet_hand::Act::Press { part: save };
     assert_eq!(hand.act(&act).err(), Some(quiet_hand::Refusal::CalledOff));
     assert!(!room.0.join("state.json").exists() || room.saved().is_empty());
+}
+
+/// Two sessions share the folder of the person, and so the turn on each app.
+#[test]
+#[ignore = "needs a Mac's accessibility permission and the built samples"]
+fn a_second_session_waits_for_its_turn() {
+    let room = Room::new("turn");
+    let app = room.app(&[]);
+    let mut first = Server::start(&room, &["com.github.Electron"]);
+    first.wait_for("Remove all");
+    let mut second = Server::start(&room, &["com.github.Electron"]);
+    for (tool, said) in [("look", json!({})), ("press", json!({"part": "Save"}))] {
+        let refused = second.call(tool, said).unwrap_err();
+        assert!(refused.contains("another AI session"), "{refused}");
+    }
+    assert!(room.saved().is_empty());
+
+    let found = first.call("look", json!({"find": "remove drill"})).unwrap();
+    assert!(found.contains("\"Remove Drill\""), "{found}");
+    assert!(!found.contains("\"Save\""), "{found}");
+    let none = first.call("look", json!({"find": "no such text"}));
+    assert!(none.unwrap().contains("nothing here reads"));
+
+    // The same session keeps its turn when the app is opened anew.
+    drop(app);
+    let _app = room.app(&[]);
+    first.wait_for("Remove all");
+    drop(first);
+    second.wait_for("Remove all");
+    second.call("press", json!({"part": "Save"})).unwrap();
+    assert_eq!(room.saved().len(), 3);
+}
+
+/// By its number the Finder is as shut as by its name, before anything is asked of it.
+#[test]
+fn a_number_opens_no_closed_door() {
+    let finder = Command::new("/usr/bin/pgrep")
+        .args(["-x", "Finder"])
+        .output();
+    let finder = String::from_utf8(finder.unwrap().stdout).unwrap();
+    let Some(pid) = finder.lines().next() else {
+        return println!("no Finder runs here");
+    };
+    let done = Command::new(env!("CARGO_BIN_EXE_quiet-hand"))
+        .args([pid, "--app-that-runs-code", "Finder"])
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let told = String::from_utf8(done.stderr).unwrap();
+    assert!(
+        !done.status.success() && told.contains("never touched"),
+        "{told}"
+    );
 }
 
 /// No permission is needed for this: nothing is reached.
