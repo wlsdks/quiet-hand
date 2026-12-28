@@ -22,7 +22,7 @@ mod macos;
 pub use difference::{Change, difference};
 pub use model::{Act, Asked, Key, Look, Outcome, Part, Refusal, Report, Target};
 pub use never::{never, runs_code};
-pub use text::{as_text, change_as_text, report_as_text};
+pub use text::{all_of, as_text, change_as_text, report_as_text};
 pub use way::{Keep, Mark, Proof, Step, Stop, Way};
 
 #[cfg(all(target_os = "macos", feature = "hand"))]

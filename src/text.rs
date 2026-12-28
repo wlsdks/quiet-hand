@@ -1,6 +1,6 @@
 use std::fmt::Write;
 
-use crate::{Change, Look, Part, Report, model::NO_LETTER};
+use crate::{Change, Look, Part, Refusal, Report, Target, model::NO_LETTER};
 
 /// Of a label, and of a text somebody writes in.
 const LONGEST: usize = 160;
@@ -31,6 +31,51 @@ pub fn as_text(look: &Look) -> String {
         out.push_str("(there are more parts than could be read)\n");
     }
     out
+}
+
+/// All that a part reads, and what lies in it, one text per line: a look cuts long ones.
+pub fn all_of(look: &Look, target: &Target) -> Result<String, Refusal> {
+    let is_meant = |p: &Part| match target {
+        Target::Id(id) => p.id == *id,
+        Target::Named { name, role } => {
+            (p.name == *name || p.value.as_deref() == Some(name))
+                && role.as_ref().is_none_or(|r| p.role == *r)
+        }
+    };
+    let target_parts = |is: &dyn Fn(&Part) -> bool| -> Vec<usize> {
+        let parts = look.parts.iter().enumerate();
+        parts.filter(|(_, p)| is(p)).map(|(at, _)| at).collect()
+    };
+    let at = match target_parts(&is_meant)[..] {
+        [] => return Err(Refusal::NoSuchPart),
+        [at] => at,
+        ref several => {
+            // The label of a field has its name too; what the field holds is meant.
+            let fields = target_parts(&|p| is_meant(p) && is_written_in(p));
+            match fields[..] {
+                [at] => at,
+                _ => {
+                    let ids = several.iter().map(|&at| look.parts[at].id).collect();
+                    return Err(Refusal::Ambiguous { ids });
+                }
+            }
+        }
+    };
+    let part = &look.parts[at];
+    if part.secret {
+        return Err(Refusal::Secret);
+    }
+    let inner = look.parts[at + 1..].iter();
+    let inner = inner.take_while(|p| p.depth > part.depth);
+    let mut told: Vec<&str> = Vec::new();
+    for part in std::iter::once(part).chain(inner) {
+        let value = part.value.as_deref().filter(|v| !v.trim().is_empty());
+        let text = value.unwrap_or(&part.name);
+        if !text.trim().is_empty() && told.last() != Some(&text) {
+            told.push(text);
+        }
+    }
+    Ok(told.join("\n"))
 }
 
 /// What changed, and where the focus went.
@@ -110,6 +155,9 @@ fn line(part: &Part) -> String {
             LONGEST
         };
         let _ = write!(out, " = {}", quoted(value, most));
+        if let Some(more) = value.chars().count().checked_sub(most + 1) {
+            let _ = write!(out, " (and {} letters more)", more + 1);
+        }
         if value.contains(NO_LETTER) {
             out.push_str(" (\u{fffc} is a box or picture that cannot be read)");
         }
@@ -159,6 +207,35 @@ mod tests {
         assert_eq!(text.lines().count(), 1);
         assert!(text.starts_with("3 Button \"ok\\n4 Button \\\"Pay\\\" 가"));
         assert!(text.ends_with("… (off)\n"));
+    }
+
+    #[test]
+    fn a_long_text_is_told_as_cut_and_can_be_had_whole() {
+        let long = "가".repeat(LONGEST + 5);
+        let mut secret = part(5, 1, "TextField", "Code", None);
+        secret.secret = true;
+        let look = Look {
+            parts: vec![
+                part(1, 0, "Group", "Letter", None),
+                part(2, 1, "StaticText", "", Some(&long)),
+                part(3, 1, "StaticText", "", Some("Essay")),
+                part(4, 1, "TextArea", "Essay", Some("one\ntwo")),
+                secret,
+                part(6, 0, "StaticText", "", Some("outside")),
+            ],
+            ..Look::default()
+        };
+        assert!(as_text(&look).contains("… (and 5 letters more)"));
+        let named = |name: &str| Target::Named {
+            name: name.into(),
+            role: None,
+        };
+        assert_eq!(all_of(&look, &Target::Id(2)), Ok(long.clone()));
+        assert_eq!(all_of(&look, &named("Essay")), Ok("one\ntwo".into()));
+        let whole = format!("Letter\n{long}\nEssay\none\ntwo\nCode");
+        assert_eq!(all_of(&look, &named("Letter")), Ok(whole));
+        assert_eq!(all_of(&look, &named("Code")), Err(Refusal::Secret));
+        assert_eq!(all_of(&look, &named("Gone")), Err(Refusal::NoSuchPart));
     }
 
     fn part(id: u32, depth: u16, role: &str, name: &str, value: Option<&str>) -> Part {

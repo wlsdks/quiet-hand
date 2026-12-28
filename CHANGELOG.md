@@ -2,6 +2,12 @@
 
 Versions are 0.0.x for now: any of them may change the interface.
 
+## 0.0.6 (2026-12-28)
+
+- `read` tells all the text of a part, such as a letter or an article. A look cuts long texts, and nothing told the rest. It says now
+  how many letters are missing.
+- `wait` waits until the app shows a text, or shows it no more, so that an AI need not look again and again.
+
 ## 0.0.5 (2026-12-28)
 
 - `scroll` brings a part into sight. In a list that loads its entries bit by bit the last one brings the next.

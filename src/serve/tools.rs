@@ -13,8 +13,8 @@ use std::{
 };
 
 use quiet_hand::{
-    Act, App, Asked, Ended, Hand, Keep, Look, Marks, Outcome, Pictured, Refusal, Report, Stop, Way,
-    as_text, open, picture, pictured, report_as_text, running_in_sight, wake,
+    Act, App, Asked, Ended, Hand, Keep, Look, Marks, Outcome, Pictured, Refusal, Report, Stop,
+    Target, Way, all_of, as_text, open, picture, pictured, report_as_text, running_in_sight, wake,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -40,6 +40,12 @@ const ANOTHER_PAGE: usize = 12;
 const MOST_TYPED: usize = 500;
 /// Letters of one answer. AI apps cut or refuse what is much longer.
 const LONGEST_ANSWER: usize = 40_000;
+/// Letters of a text in one answer.
+const LONGEST_READ: usize = 20_000;
+/// An AI app gives up a call after a minute.
+const LONGEST_WAIT: u64 = 50;
+const USUAL_WAIT: u64 = 15;
+const BETWEEN_LOOKS: Duration = Duration::from_millis(250);
 const OPENS_WITHIN: Duration = Duration::from_secs(15);
 
 struct AtWork {
@@ -68,6 +74,21 @@ struct Go {
     name: String,
     #[serde(default)]
     with: BTreeMap<String, String>,
+}
+
+#[derive(Deserialize)]
+struct Read {
+    part: Target,
+    #[serde(default)]
+    from: usize,
+}
+
+#[derive(Deserialize)]
+struct Wait {
+    text: String,
+    #[serde(default)]
+    gone: bool,
+    seconds: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -166,6 +187,78 @@ impl MacApps {
                 text
             },
         ))
+    }
+
+    fn read(&mut self, asked: Option<&str>, said: Value) -> Result<Answer, String> {
+        let Read { part, from } = serde_json::from_value(said).map_err(|e| e.to_string())?;
+        let look = self.hand(asked)?.hand.look().map_err(|r| in_words(&r))?;
+        let text = all_of(&look, &part).map_err(|r| in_words(&r))?;
+        let note = as_text(&Look {
+            parts: Vec::new(),
+            ..look
+        });
+        Ok(Answer::text(note + &a_stretch(&text, from)))
+    }
+
+    /// Looks until the app shows a text, or shows it no more. So nobody has to ask again and
+    /// again while something loads.
+    fn wait(&mut self, asked: Option<&str>, said: Value) -> Result<Answer, String> {
+        let Wait {
+            text,
+            gone,
+            seconds,
+        } = serde_json::from_value(said).map_err(|e| e.to_string())?;
+        if text.trim().is_empty() {
+            return Err("say which text to wait for".into());
+        }
+        let within = Duration::from_secs(seconds.unwrap_or(USUAL_WAIT).min(LONGEST_WAIT));
+        let halt = Arc::clone(&self.halt);
+        let hand = &mut self.hand(asked)?.hand;
+        let started = Instant::now();
+        let mut first = true;
+        loop {
+            if halt.load(Ordering::Relaxed) {
+                return Err("called off".into());
+            }
+            let look = match hand.look() {
+                // Busy with what is waited for.
+                Err(Refusal::Stuck) if started.elapsed() < within => {
+                    sleep(BETWEEN_LOOKS);
+                    continue;
+                }
+                look => look.map_err(|r| in_words(&r))?,
+            };
+            let found = only_about(&look, &text);
+            let there = !found.parts.is_empty();
+            let sure = !look.covered && !look.cut_short;
+            let took = started.elapsed().as_secs_f32();
+            if gone && !there && sure {
+                return Ok(Answer::text(match first {
+                    true => format!("{text:?} was not there at the first look already"),
+                    false => format!("{text:?} is gone, after {took:.1} s"),
+                }));
+            }
+            if there && !gone {
+                let shown = short(as_text(&found));
+                return Ok(Answer::text(match first {
+                    true => format!("it was there already, so it may be from before:\n{shown}"),
+                    false => format!("there after {took:.1} s:\n{shown}"),
+                }));
+            }
+            first = false;
+            if started.elapsed() >= within {
+                let still = if there {
+                    "still shows"
+                } else {
+                    "does not show"
+                };
+                let shown = short(as_text(&found));
+                return Err(format!(
+                    "after {took:.0} s the app {still} {text:?}\n{shown}"
+                ));
+            }
+            sleep(BETWEEN_LOOKS);
+        }
     }
 
     /// Several acts in one go. The first that does not end as meant ends it, and so does
@@ -460,6 +553,8 @@ impl Tools for MacApps {
             "apps" => Ok(self.apps()),
             "open_app" => self.open_app(app),
             "look" => self.look(app, &said),
+            "read" => self.read(app, said),
+            "wait" => self.wait(app, said),
             "picture" => self.picture(app),
             "steps" => self.steps(app),
             "keep_way" => self.keep_way(app, said),
@@ -539,6 +634,18 @@ fn told(report: &Report, whole: Option<String>) -> String {
         Some(look) => told + "\nit shows now, all of it:\n" + &short(look),
         None => told + "\n" + &short(report_as_text(report)),
     }
+}
+
+/// A piece of a long text, quoted like all text of an app.
+fn a_stretch(text: &str, from: usize) -> String {
+    let all = text.chars().count();
+    let piece: String = text.chars().skip(from).take(LONGEST_READ).collect();
+    let to = from + piece.chars().count();
+    let more = match to < all {
+        true => format!("\n({} more; read on with from {to})", all - to),
+        false => String::new(),
+    };
+    format!("letters {from} to {to} of {all}: {piece:?}{more}")
 }
 
 /// Whole lines up to a length, and how many are left out.
@@ -651,6 +758,18 @@ fn shelf() -> Vec<(&'static str, bool, &'static str, Value)> {
             true,
             "What the app shows now: one line per part with its number, role, name and value. With find only the parts that hold this text, with what they lie in: for a long list or page.",
             json!({"app?": text(), "find?": text()}),
+        ),
+        (
+            "read",
+            true,
+            "All the text of a part and of what lies in it, such as a letter, an article or a long note. A look cuts long texts and says how many letters are missing.",
+            json!({"app?": text(), "part": part(), "from?": {"type": "integer", "minimum": 0, "description": "go on at this letter"}}),
+        ),
+        (
+            "wait",
+            true,
+            "Wait until a part of the app holds a text, or with gone until it shows it no more. For what takes a while, such as sending or loading, instead of looking again and again.",
+            json!({"app?": text(), "text": text(), "gone?": {"type": "boolean"}, "seconds?": {"type": "integer", "minimum": 1, "maximum": LONGEST_WAIT, "description": "15 if left out"}}),
         ),
         (
             "press",
@@ -854,6 +973,17 @@ mod tests {
         assert_eq!(names, ["Tools", "", "", "Saw", "Remove"]);
         assert!(found.covered);
         assert!(only_about(&look, "Hammer").parts.is_empty());
+    }
+
+    #[test]
+    fn a_long_text_is_read_in_pieces_without_a_gap() {
+        let text = "가나".repeat(LONGEST_READ);
+        let first = a_stretch(&text, 0);
+        assert!(first.starts_with("letters 0 to 20000 of 40000"));
+        assert!(first.ends_with("(20000 more; read on with from 20000)"));
+        let last = a_stretch(&text, 20_000);
+        assert!(last.starts_with("letters 20000 to 40000") && last.ends_with('"'));
+        assert_eq!(a_stretch("a", 9), "letters 9 to 9 of 1: \"\"");
     }
 
     #[test]

@@ -355,6 +355,44 @@ fn a_second_session_waits_for_its_turn() {
     assert_eq!(room.saved().len(), 3);
 }
 
+/// A letter is longer than a look tells, and an answer can take its time.
+#[test]
+#[ignore = "needs a Mac's accessibility permission and the built samples"]
+fn a_long_letter_is_read_and_a_slow_answer_waited_for() {
+    let room = Room::new("read");
+    let letter: String = (1..=900).map(|n| format!("Sentence {n}. ")).collect();
+    let page = format!("<p id=\"letter\">{letter}</p><ul id=\"list\">");
+    let slow = "$(\"save\").onclick = () => { setTimeout(() => { $(\"letter\").textContent = \"Sent now\"; }, 2000); };";
+    let _app = room.app(&[
+        ("<ul id=\"list\">", &page),
+        ("$(\"ask\").onclick", &format!("{slow}\n$(\"ask\").onclick")),
+        (
+            "$(\"save\").onclick = () => { state",
+            "const never = () => { state",
+        ),
+    ]);
+    let mut hand = Server::start(&room, &["com.github.Electron"]);
+    hand.wait_for("Remove all");
+    let look = hand.call("look", json!({"find": "Sentence 1."})).unwrap();
+    assert!(look.contains("letters more") && !look.contains("Sentence 900"));
+    let line = look.lines().find(|l| l.contains("Sentence 1.")).unwrap();
+    let part: u32 = line.split_whitespace().next().unwrap().parse().unwrap();
+    let all = hand.call("read", json!({"part": part})).unwrap();
+    assert!(all.contains("Sentence 1.") && all.contains("Sentence 900."));
+
+    hand.call("press", json!({"part": "Save"})).unwrap();
+    let not_yet = hand.call("wait", json!({"text": "Nowhere", "seconds": 1}));
+    assert!(not_yet.unwrap_err().contains("does not show"));
+    let came = hand.call("wait", json!({"text": "sent now"})).unwrap();
+    assert!(came.starts_with("there after"), "{came}");
+    let again = hand.call("wait", json!({"text": "Sent now"})).unwrap();
+    assert!(again.contains("already"), "{again}");
+    let gone = json!({"text": "Sentence 900", "gone": true});
+    assert!(hand.call("wait", gone).unwrap().contains("not there"));
+    let secret = hand.call("read", json!({"part": "Secret"})).unwrap_err();
+    assert!(secret.contains("password"), "{secret}");
+}
+
 /// By its number the Finder is as shut as by its name, before anything is asked of it.
 #[test]
 fn a_number_opens_no_closed_door() {

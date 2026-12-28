@@ -46,7 +46,7 @@ curl -fsSL https://raw.githubusercontent.com/wlsdks/quiet-hand/main/install.sh |
 Or build it yourself with [Rust](https://rustup.rs):
 
 ```sh
-cargo install --locked --git https://github.com/wlsdks/quiet-hand --tag v0.0.5
+cargo install --locked --git https://github.com/wlsdks/quiet-hand --tag v0.0.6
 ```
 
 **2. Connect it, and name the apps it may use.** `quiet-hand apps` tells what yours are called.
