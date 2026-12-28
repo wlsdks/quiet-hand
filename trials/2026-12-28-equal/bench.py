@@ -2,7 +2,7 @@
 shuffled with a fixed seed. A run that is there already is not repeated. Stops between rounds when the budget would not hold another."""
 import json, os, re, plistlib, glob, random, subprocess, sys, threading, time, tempfile
 B = os.path.dirname(os.path.abspath(__file__)); SET = B + "/set"; OUT = sys.argv[1]; ROUNDS = int(sys.argv[2]); IDS = sys.argv[3].split(",") if len(sys.argv) > 3 else None
-TASKS = json.load(open(SET + "/tasks.json")); ARMS = ["quiet-hand", "cua-driver", "agent-desktop"]; LIMIT = 300; BUDGET = 80.0 - 21.57  # what the void round has cost
+TASKS = json.load(open(SET + "/tasks.json")); ARMS = ["quiet-hand", "cua-driver", "agent-desktop"]; LIMIT = 300; BUDGET = 90.0 - 21.57  # what the void round has cost
 CALM = 1.5 * os.cpu_count()
 NAME = {"netnewswire": "NetNewsWire", "superproductivity": "Super Productivity", "kanri": "kanri", "sqlitebrowser": "DB Browser for SQLite"}
 CUA = B + "/tools/cua/cua-driver-rs-0.87.0-darwin-arm64/cua-driver"; QUIET = {"DO_NOT_TRACK": "1", "CUA_DRIVER_RS_TELEMETRY_ENABLED": "false", "CUA_TELEMETRY_ENABLED": "false"}

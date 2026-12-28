@@ -60,4 +60,4 @@ a fault of the set-up, and it favoured quiet-hand, which reads without pictures.
 It begins anew with the same tools, tasks and scoring, which nobody has read. New in the harness: a run starts only while the load is under 1.5 for
 each core, and the load is written down during every run. If it goes over 2 for each core within a run, that task and round is done again for all
 three tools. Nothing is built or tested on this Mac for quiet-hand meanwhile. This takes the place of the paragraph above. The void round's
-21.57 dollars count toward the budget.
+21.57 dollars count toward the budget, which the owner raised to 90 before the new start, so that three rounds fit.
