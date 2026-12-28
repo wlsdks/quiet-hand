@@ -29,7 +29,8 @@ pub use weighty::is_weighty;
 
 #[cfg(all(target_os = "macos", feature = "hand"))]
 pub use macos::{
-    App, Asks, Doing, Ended, Hand, Marks, Permission, Pictured, Went, Written, ask, bundle_id_of,
-    draw_marks, get_reader_ready, in_korean, installed, may_see_the_screen, open, permission,
-    permission_at_all, picture, pictured, running, running_in_sight, time_told, wake, written_in,
+    App, Asks, Doing, Ended, Hand, Heard, Marks, Permission, Pictured, Went, Written, ask,
+    bundle_id_of, draw_marks, get_reader_ready, in_korean, installed, may_see_the_screen, open,
+    permission, permission_at_all, picture, pictured, running, running_in_sight, time_told, wake,
+    written_in,
 };

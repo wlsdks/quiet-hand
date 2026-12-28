@@ -15,7 +15,9 @@ use objc2_application_services::AXError;
 use super::{
     awake::{self, Awake},
     ax::{self, Element, Names},
-    dates, keys,
+    dates,
+    heard::{Ear, Heard},
+    keys,
     marks::{self, Doing},
     peek,
     picture::foremost_window,
@@ -110,6 +112,7 @@ pub struct Hand {
     first: u32,
     /// The parts of the last look, by number.
     pub(super) parts: HashMap<u32, Element>,
+    ear: Ear,
     /// The app draws with Chromium and may still be getting ready.
     starting: bool,
     /// A page of it is drawn only while its window is in sight.
@@ -220,6 +223,7 @@ impl Hand {
             next: first,
             first,
             parts: HashMap::new(),
+            ear: Ear::on(pid),
             starting,
             needs_sight: starting,
             covered: false,
@@ -378,6 +382,12 @@ impl Hand {
         let pid = self.pid;
         let now = false;
         marks::tell(self.marks.as_ref(), Doing { pid, at, now });
+    }
+
+    /// Messages of the app since this was asked last, also those that are gone again.
+    /// None does not mean that nothing has changed: apps do not tell of everything.
+    pub fn heard(&self) -> Vec<Heard> {
+        self.ear.take()
     }
 
     /// What the app showed when the last act was over, if it answered.

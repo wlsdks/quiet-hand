@@ -76,6 +76,10 @@ pub fn in_front(pid: i32) -> bool {
     NSRunningApplication::runningApplicationWithProcessIdentifier(pid).is_some_and(|a| a.isActive())
 }
 
+pub fn runs(pid: i32) -> bool {
+    NSRunningApplication::runningApplicationWithProcessIdentifier(pid).is_some()
+}
+
 /// macOS may not know an app yet that has only just been started.
 pub fn bundle_id(pid: i32) -> Option<String> {
     let started = Instant::now();

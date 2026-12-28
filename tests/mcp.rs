@@ -306,6 +306,35 @@ fn a_plan_goes_through_a_dialog_it_foresaw_and_no_other() {
     drop(app);
 }
 
+/// The page takes the press, and says a second later and for a moment only that it failed.
+#[test]
+#[ignore = "needs a Mac's accessibility permission and the built samples"]
+fn a_message_that_was_gone_before_anybody_looked() {
+    let room = Room::new("passing");
+    let _app = room.app(&[(
+        "$(\"note\").textContent = \"Saved \" + state.tools.length;",
+        "$(\"note\").textContent = \"Sent\"; setTimeout(() => { $(\"note\").textContent = \"The disk is full\"; \
+         setTimeout(() => $(\"note\").textContent = \"\", 300); }, 1200);",
+    )]);
+    let mut hand = Server::start(&room, &["com.github.Electron"]);
+    hand.wait_for("Remove all");
+    let told = hand.call("press", json!({"part": "Save"})).unwrap();
+    assert!(
+        told.contains("Sent") && !told.contains("in passing"),
+        "{told}"
+    );
+    sleep(Duration::from_secs(3));
+    let look = hand.call("look", json!({})).unwrap();
+    let (shown, said) = look.split_once("said in passing").expect(&look);
+    println!("{said}");
+    assert!(
+        !shown.contains("The disk is full") && said.contains("\"The disk is full\" in "),
+        "{look}"
+    );
+    // Once is enough.
+    assert!(!hand.call("look", json!({})).unwrap().contains("in passing"));
+}
+
 /// A dialog can be late: the page says "Working" at once and asks a moment later. A row of
 /// acts must not press into it. Then an act takes the app's only window away, and that
 /// is told as done.
