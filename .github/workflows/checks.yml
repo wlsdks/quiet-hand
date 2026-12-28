@@ -16,6 +16,7 @@ jobs:
           now="v$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
           grep -q -- "--tag $now\$" README.md
           grep -q "tag = \"$now\"" docs/rust.md
+      - run: sh -n install.sh
       # The version stands in rust-toolchain.toml.
       - run: rustup toolchain install
       - run: cargo fmt --check
