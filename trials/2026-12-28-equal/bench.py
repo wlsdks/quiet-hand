@@ -1,8 +1,9 @@
-"""bench.py <out folder> <rounds> [task ids,] : every tool does every task once a round, one lane for each app, the order of the tools
+"""bench.py <out folder> <rounds> [task ids,] [file with the "task round" to do] : every tool does every task once a round, one lane for each app, the order of the tools
 shuffled with a fixed seed. A run that is there already is not repeated. Stops between rounds when the budget would not hold another."""
 import json, os, re, plistlib, glob, random, subprocess, sys, threading, time, tempfile
-B = os.path.dirname(os.path.abspath(__file__)); SET = B + "/set"; OUT = sys.argv[1]; ROUNDS = int(sys.argv[2]); IDS = sys.argv[3].split(",") if len(sys.argv) > 3 else None
-TASKS = json.load(open(SET + "/tasks.json")); ARMS = ["quiet-hand", "cua-driver", "agent-desktop"]; LIMIT = 300; BUDGET = 90.0 - 21.57  # what the void round has cost
+B = os.path.dirname(os.path.abspath(__file__)); SET = B + "/set"; OUT = sys.argv[1]; ROUNDS = int(sys.argv[2]); IDS = sys.argv[3].split(",") if len(sys.argv) > 3 and sys.argv[3] else None
+ONLY = {tuple(l.split()) for l in open(sys.argv[4])} if len(sys.argv) > 4 else None
+TASKS = json.load(open(SET + "/tasks.json")); ARMS = ["quiet-hand", "cua-driver", "agent-desktop"]; LIMIT = 300; BUDGET = 90.0 - 21.57 - 55.76  # what the void round and the second start have cost
 CALM = 1.5 * os.cpu_count()
 NAME = {"netnewswire": "NetNewsWire", "superproductivity": "Super Productivity", "kanri": "kanri", "sqlitebrowser": "DB Browser for SQLite"}
 CUA = B + "/tools/cua/cua-driver-rs-0.87.0-darwin-arm64/cua-driver"; QUIET = {"DO_NOT_TRACK": "1", "CUA_DRIVER_RS_TELEMETRY_ENABLED": "false", "CUA_TELEMETRY_ENABLED": "false"}
@@ -19,6 +20,7 @@ def prompt(t, pid):
             "A person is working on this Mac: keep the app in the background, never bring it to the front and never move the pointer. Touch no other app. "
             "Check in the app that it worked before you finish. If the app cannot do it, change nothing and say so. End with one line: DONE, or NOT POSSIBLE: and the reason.")
 lock = threading.Lock()
+ALONE = {a: threading.Lock() for a in ARMS}  # no tool runs beside itself: two Cua Drivers 0.87.0 at once get no picture, either of them
 KEPT = os.path.join(os.environ["CLAUDE_CONFIG_DIR"], "projects", re.sub(r"[^A-Za-z0-9]", "-", B + "/empty")); os.makedirs(KEPT, exist_ok=True)
 def rows(): return [json.load(open(f)) for f in glob.glob(OUT + "/*.json")]
 def one(arm, t, r):
@@ -69,7 +71,8 @@ def lane(app, r):
     random.Random(f"{app}-{r}-20261228").shuffle(todo)
     for a, t in todo:
         if os.path.exists(OUT + "/STOP"): return
-        one(a, t, r)
+        if ONLY and (t["id"], str(r)) not in ONLY: continue
+        with ALONE[a]: one(a, t, r)
 os.makedirs(OUT, exist_ok=True); w = open(OUT + "/front.log", "a"); watch = subprocess.Popen([B + "/bin/frontlog"], stdout=w)
 try:
     for r in range(1, ROUNDS + 1):

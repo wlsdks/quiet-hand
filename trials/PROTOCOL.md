@@ -61,3 +61,13 @@ It begins anew with the same tools, tasks and scoring, which nobody has read. Ne
 each core, and the load is written down during every run. If it goes over 2 for each core within a run, that task and round is done again for all
 three tools. Nothing is built or tested on this Mac for quiet-hand meanwhile. This takes the place of the paragraph above. The void round's
 21.57 dollars count toward the budget, which the owner raised to 90 before the new start, so that three rounds fit.
+
+**The second start was unfair to Cua Driver too, and the reason given above was wrong.** All 180 runs were over at 20:15. Cua Driver 0.87.0 gets no
+picture while a second Cua Driver runs on the same Mac; the harness ran four apps side by side. Its tasks to do went right in 19 of 24 runs without
+another one beside it and in 0 of 24 with one. Tried without a model (`2026-12-28-equal/two-at-once.py`), one alone got 12 pictures, two at once got
+none, one alone again 12. The load was not the cause. Version 0.86.0 got its pictures two at once as well, so the earlier trials stand.
+
+So no result of the second start is told as a comparison. The harness now never runs a tool beside itself, any of the three. Done again, for all three
+tools, are the 40 task-rounds of `2026-12-28-equal/again.txt`: 32 with two Cua Drivers at once, 19 with a load over 2 for each core, 11 with both. The
+list follows from start, end and load alone, not from passed or missed. The other 20 stand. Both results will be published, and the tasks are still
+unread. The second start cost 55.76 dollars.
