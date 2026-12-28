@@ -8,6 +8,7 @@ mod menus;
 mod overlay;
 mod peek;
 mod picture;
+mod reach;
 mod ways;
 mod words;
 

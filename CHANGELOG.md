@@ -2,6 +2,11 @@
 
 Versions are 0.0.x for now: any of them may change the interface.
 
+## Not released yet
+
+- `scroll` brings a part into sight. In a list that loads its entries bit by bit the last one brings the next.
+- `set` puts a slider, a stepper or a number field on a number. Where an app says it took the number and did not, it goes step by step.
+
 ## 0.0.4 (2026-12-28)
 
 Closes doors that were open. Whoever uses an earlier version should take this one.

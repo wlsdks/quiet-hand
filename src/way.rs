@@ -716,6 +716,7 @@ pub(crate) fn aimed(act: &Act, id: Option<u32>) -> Act {
         | Act::Append { part, .. }
         | Act::MenuOf { part, .. }
         | Act::Offer { part, .. }
+        | Act::Scroll { part }
         | Act::Choose { part, .. } => Some(part),
         Act::PressAt { .. } | Act::Key { .. } | Act::Menu { .. } => None,
     };

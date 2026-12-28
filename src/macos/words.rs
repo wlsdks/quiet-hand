@@ -150,7 +150,7 @@ fn may_write(part: &Part, element: &Element) -> Result<(), Refusal> {
 /// A web page takes a text only into the field that has the focus. One that has
 /// it is not asked again: WebKit would drop the focus first, and a field that
 /// closes when left takes the whole page down with it.
-fn give_focus(element: &Element) {
+pub(super) fn give_focus(element: &Element) {
     if !has_focus(element) {
         let _ = ax::set_true(element, "AXFocused");
     }

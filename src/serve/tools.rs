@@ -32,7 +32,9 @@ const LONGEST_SIDE: &str = "1400";
 /// The AI app reads them all each time it is started.
 const MOST_WAYS_TOLD: usize = 40;
 /// The acts that can go together. A point of a picture needs a picture before it.
-const TOGETHER: [&str; 7] = ["press", "set", "append", "mark", "menu", "offer", "key"];
+const TOGETHER: [&str; 8] = [
+    "press", "set", "append", "mark", "menu", "offer", "key", "scroll",
+];
 /// So many parts that came and went are another page.
 const ANOTHER_PAGE: usize = 12;
 const MOST_TYPED: usize = 500;
@@ -672,8 +674,14 @@ fn shelf() -> Vec<(&'static str, bool, &'static str, Value)> {
         (
             "set",
             false,
-            "Say how a control shall be: a checkbox \"on\" or \"off\", a pop-up menu on an entry, a field with a text. A label stands for the control after it. What is so already stays. Many fields take a text only after key enter.",
+            "Say how a control shall be: a checkbox \"on\" or \"off\", a pop-up menu on an entry, a field with a text, a slider on a number. A label stands for the control after it. What is so already stays. Many fields take a text only after key enter.",
             json!({"app?": text(), "part": part(), "to": text()}),
+        ),
+        (
+            "scroll",
+            false,
+            "Scroll until a part is in sight. A look lists parts out of sight too, so this is for a list that loads more at its end (name its last entry, then look at what is new) and before a picture.",
+            json!({"app?": text(), "part": part()}),
         ),
         (
             "append",
@@ -912,6 +920,7 @@ mod tests {
             ("menu", json!({"path": ["File", "Save"]})),
             ("menu_of", json!({"part": 1, "path": []})),
             ("offer", json!({"part": 1, "name": "Delete"})),
+            ("scroll", json!({"part": "Entry 9"})),
             ("key", json!({"key": "enter"})),
         ] {
             let mut said = value;

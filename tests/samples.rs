@@ -137,7 +137,7 @@ impl Sample {
 
 type Task = (&'static str, fn(&mut Sample) -> Result<bool, Refusal>);
 
-const TASKS: [Task; 17] = [
+const TASKS: [Task; 19] = [
     ("add an entry in Korean", |s| {
         s.write("Name", "망치 세트")?;
         s.press("Add")?;
@@ -287,6 +287,37 @@ const TASKS: [Task; 17] = [
             && again == Some(Refusal::Doubtful)
             && s.truth("stubborn") == true)
     }),
+    ("the last entry in sight brings the next ones", |s| {
+        let last = s.truth("feed").as_u64().unwrap();
+        let part = named(&format!("Entry {last}"));
+        let report = s.hand.act(&Act::Scroll { part })?;
+        let more = s.truth("feed").as_u64().unwrap();
+        Ok(report.asked == Asked::So && more > last && s.shows(&format!("Entry {more}")))
+    }),
+    (
+        "a slider and a number are set, and nothing else is taken",
+        |s| {
+            let mut set = |part: &str, to: &str| {
+                let part = named(part);
+                s.hand.act(&Act::Set {
+                    part,
+                    to: to.into(),
+                })
+            };
+            let volume = set("Volume", "7")?.asked;
+            let amount = set("Amount", "5")?.asked;
+            let far = set("Volume", "11").err();
+            let word = set("Volume", "loud").err();
+            let is = |s: &Sample, key: &str, to: f64| {
+                let now = s.truth(key);
+                now.as_f64().or(now.as_str().and_then(|n| n.parse().ok())) == Some(to)
+            };
+            let refused = |r: &Option<Refusal>| matches!(r, Some(Refusal::NoSuchOption { .. }));
+            Ok((volume, amount) == (Asked::So, Asked::So)
+                && (refused(&far) && refused(&word))
+                && (is(s, "volume", 7.0) && is(s, "amount", 5.0)))
+        },
+    ),
     ("a box is set and read anew", |s| {
         let mut set = |to: &str| {
             s.hand.act(&Act::Set {
@@ -420,6 +451,27 @@ fn an_app_that_answers_badly() {
         clicked,
         (0.into(), 0.into()),
         "what lies over it gets no click"
+    );
+}
+
+/// A native list tells all its rows, those out of sight too.
+#[test]
+#[ignore = "needs a Mac's accessibility permission and the built samples"]
+fn a_native_list_is_scrolled() {
+    let mut sample = Sample::start("late");
+    for line in ["Line 150", "Line 1", "Line 200"] {
+        // Its cells are fields: what they hold is no name.
+        let look = sample.hand.look().unwrap();
+        let cell = look.parts.iter().find(|p| p.value.as_deref() == Some(line));
+        let part = Target::Id(cell.unwrap().id);
+        let told = sample.hand.act(&Act::Scroll { part }).map(|r| r.asked);
+        assert_eq!(told, Ok(Asked::So), "{line}");
+    }
+    let part = named("Plain");
+    let told = sample.hand.act(&Act::Scroll { part }).map(|r| r.asked);
+    assert!(
+        matches!(told, Err(Refusal::CannotScroll) | Ok(Asked::So)),
+        "{told:?}"
     );
 }
 

@@ -197,6 +197,14 @@ pub fn frame(element: &AXUIElement) -> Option<(f64, f64, f64, f64)> {
     read_it.then_some((x, y, read.width, read.height))
 }
 
+pub fn number(element: &AXUIElement, name: &'static str) -> Option<f64> {
+    text(&*value(element, name).ok()?)?.trim().parse().ok()
+}
+
+pub fn set_number(element: &AXUIElement, to: f64) -> Result<(), AXError> {
+    set(element, "AXValue", &CFNumber::new_f64(to))
+}
+
 pub fn move_to(window: &AXUIElement, (x, y): (f64, f64)) -> Result<(), AXError> {
     let point = CGPoint { x, y };
     let made = unsafe { AXValue::new(AXValueType::CGPoint, NonNull::from(&point).cast()) };

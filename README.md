@@ -96,7 +96,7 @@ three do nearly everything. [All figures, and what was missed](docs/measured.md)
 ## Not yet
 
 - **macOS only**, tried on macOS 27.3 with Apple silicon alone.
-- **No dragging, no drawing, no scrolling by a wheel.** A window that is minimised or on another desktop was not tried.
+- **No dragging and no drawing.** macOS follows the real pointer while something is dragged, so it could land in your own app. A window that is minimised or on another desktop was not tried.
 - **A covered window of some apps moves a little**, so that a corner shows, because they stop drawing while covered. It goes back afterwards.
 - **Not measured yet**: how it feels while somebody types all the time.
 - **It is version 0.0.x.** It works, and its interface will still change.

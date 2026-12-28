@@ -19,11 +19,11 @@ use super::{
     marks::{self, Doing},
     peek,
     picture::foremost_window,
-    words,
+    reach, words,
 };
 use crate::{
     Act, Asked, Key, Look, Outcome, Part, Refusal, Report, Target, difference,
-    model::is_a_switch,
+    model::{is_a_number, is_a_switch, same_number},
     way::{self, Done},
 };
 
@@ -499,6 +499,7 @@ impl Hand {
         let mut aim = None;
         let mut blind = false;
         let mut meant = None;
+        let mut scrolled_to = None;
         match act {
             Act::Press { part } => {
                 let (part, element) = self.find(&before, part, can_be_pressed)?;
@@ -558,6 +559,13 @@ impl Hand {
                 meant = Some(part.id);
                 self.offer(&element, name)?;
             }
+            Act::Scroll { part } => {
+                let (part, element) = self.find_any(&before, part)?;
+                self.mark(Some(&element));
+                meant = Some(part.id);
+                self.scroll_to(&element)?;
+                scrolled_to = Some(element);
+            }
             Act::Key { key } => {
                 self.mark(None);
                 blind = matches!(key, Key::Space | Key::Enter)
@@ -595,6 +603,10 @@ impl Hand {
             }
             (Some(aim), Some(after)) => aim.met_by(after),
             (Some(_), None) => Asked::Unknown,
+            (None, _) if let Some(part) = &scrolled_to => match reach::in_sight(part) {
+                true => Asked::So,
+                false => Asked::Unknown,
+            },
             (None, _) if blind => Asked::Unknown,
             (None, _) => Asked::NoEnd,
         };
@@ -622,7 +634,7 @@ impl Hand {
     }
 
     /// After an error that does not say that nothing was done, only the next look tells.
-    fn sent(&self, result: Result<(), AXError>) -> Result<(), Refusal> {
+    pub(super) fn sent(&self, result: Result<(), AXError>) -> Result<(), Refusal> {
         let Err(error) = result else { return Ok(()) };
         if let Some(refusal) = ax::never_sent(error) {
             return Err(refusal);
@@ -771,6 +783,13 @@ impl Hand {
         }
     }
 
+    /// The part to scroll to, also one that is switched off. Of several, the text itself.
+    fn find_any(&self, look: &Look, target: &Target) -> Result<(Part, Element), Refusal> {
+        let mut look = look.clone();
+        look.parts.iter_mut().for_each(|p| p.enabled = true);
+        self.find(&look, target, |p| p.role == "StaticText")
+    }
+
     /// A page often shows a label and beside it a control without a name. The
     /// label then stands for the first control after it.
     fn find_control(
@@ -779,8 +798,8 @@ impl Hand {
         target: &Target,
         to: &str,
     ) -> Result<(Part, Element), Refusal> {
-        let can =
-            |p: &Part| words::takes_text(p) || is_a_switch(&p.role) || p.role == "PopUpButton";
+        let chosen = |p: &Part| is_a_switch(&p.role) || p.role == "PopUpButton";
+        let can = |p: &Part| words::takes_text(p) || is_a_number(&p.role) || chosen(p);
         let found = match self.find(look, target, can) {
             Ok(found) => found,
             Err(Refusal::Ambiguous { ids }) => {
@@ -802,7 +821,7 @@ impl Hand {
         match after.take(MOST_PARTS_TO_CONTROL).find(|p| can(p)) {
             // Who says "off" means a box; the app may hide it, and the next
             // field is not it.
-            Some(control) if matches!(to, "on" | "off") && words::takes_text(control) => {
+            Some(control) if matches!(to, "on" | "off") && !chosen(control) => {
                 Err(Refusal::CannotWrite)
             }
             Some(control) if control.name.is_empty() || control.name == found.0.name => {
@@ -833,6 +852,9 @@ impl Hand {
         }
         if part.role == "PopUpButton" {
             return self.choose(before, part, element, to);
+        }
+        if is_a_number(&part.role) {
+            return self.set_number(part, element, to);
         }
         self.write(part, element, to)
     }
@@ -1039,7 +1061,8 @@ impl Aim {
             return Asked::Unknown;
         };
         let (is, end) = (now.trim_end(), self.end.trim_end());
-        if is == end || self.behind && is.ends_with(end) {
+        let same = is_a_number(&self.part.role) && same_number(is, end);
+        if same || is == end || self.behind && is.ends_with(end) {
             Asked::So
         } else {
             Asked::NotSo { now: now.clone() }
