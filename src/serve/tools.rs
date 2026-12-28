@@ -35,12 +35,16 @@ const MOST_WAYS_TOLD: usize = 40;
 const TOGETHER: [&str; 7] = ["press", "set", "append", "mark", "menu", "offer", "key"];
 /// So many parts that came and went are another page.
 const ANOTHER_PAGE: usize = 12;
-const MOST_TYPED: usize = 50;
+const MOST_TYPED: usize = 500;
+/// Letters of one answer. AI apps cut or refuse what is much longer.
+const LONGEST_ANSWER: usize = 40_000;
 const OPENS_WITHIN: Duration = Duration::from_secs(15);
 
 struct AtWork {
     app: App,
     hand: Hand,
+    /// Held while this session works the app, so that no other one does.
+    turn: Option<fs::File>,
     /// The window of the picture taken last, and its points for one pixel.
     seen: Option<(Pictured, f64)>,
 }
@@ -123,22 +127,43 @@ impl MacApps {
             hand.halt = Arc::clone(&self.halt);
             hand.may_borrow_the_front = self.may_borrow_the_front;
             hand.marks = self.marks.as_ref().and_then(Marks::teller);
-            let seen = None;
-            self.at_work.insert(pid, AtWork { app, hand, seen });
+            // One that has ended would keep the turn from the same app opened anew.
+            self.at_work.retain(|_, w| w.app.bundle_id != app.bundle_id);
+            let (turn, seen) = (None, None);
+            #[rustfmt::skip]
+            self.at_work.insert(pid, AtWork { app, hand, turn, seen });
         }
-        self.at_work
-            .get_mut(&pid)
-            .ok_or_else(|| "the app is gone".into())
+        let at_work = self.at_work.get_mut(&pid).ok_or("the app is gone")?;
+        if at_work.turn.is_none() {
+            let app = &at_work.app;
+            let turn = self.store.turn(&app.bundle_id);
+            let turn = turn.map_err(|e| format!("the turn on {}: {e}", app.name))?;
+            at_work.turn = Some(turn.ok_or_else(|| {
+                format!(
+                    "another AI session is working {} now. It is free once that session has ended or asked nothing for a minute; tell the person, and do not try again at once",
+                    app.name
+                )
+            })?);
+        }
+        Ok(at_work)
     }
 
-    fn look(&mut self, asked: Option<&str>) -> Result<Answer, String> {
-        let look = self.hand(asked)?.hand.look().map_err(|r| in_words(&r))?;
-        let text = as_text(&look);
-        Ok(Answer::text(if text.is_empty() {
-            "(nothing to see)".into()
-        } else {
-            text
-        }))
+    fn look(&mut self, asked: Option<&str>, said: &Value) -> Result<Answer, String> {
+        let find = said["find"].as_str().filter(|f| !f.trim().is_empty());
+        let mut look = self.hand(asked)?.hand.look().map_err(|r| in_words(&r))?;
+        if let Some(find) = find {
+            look = only_about(&look, find);
+        }
+        let text = short(as_text(&look));
+        Ok(Answer::text(
+            if let (Some(find), true) = (find, look.parts.is_empty()) {
+                format!("{text}(nothing here reads {find:?})")
+            } else if text.is_empty() {
+                "(nothing to see)".into()
+            } else {
+                text
+            },
+        ))
     }
 
     /// Several acts in one go. The first that does not end as meant ends it, and so does
@@ -213,8 +238,7 @@ impl MacApps {
         let step = at_work.hand.steps().last().map_or(0, |(n, _)| *n);
         let app = at_work.app.bundle_id.clone();
         if let Some(text) = json!(act)["to"].as_str().or(json!(act)["text"].as_str()) {
-            self.typed.insert(0, text.to_owned());
-            self.typed.truncate(MOST_TYPED);
+            self.typed_was(text);
         }
         let outcome = match &done {
             Ok(report) => json!(report.outcome),
@@ -241,6 +265,11 @@ impl MacApps {
             }
             Err(refusal) => Err(in_words(&refusal)),
         }
+    }
+
+    fn typed_was(&mut self, text: &str) {
+        self.typed.insert(0, text.to_owned());
+        self.typed.truncate(MOST_TYPED);
     }
 
     fn picture(&mut self, asked: Option<&str>) -> Result<Answer, String> {
@@ -372,10 +401,12 @@ impl MacApps {
                 "{app} is not open or not allowed; see apps, then open_app"
             ));
         };
+        // Before the way goes: its texts may stand on a button that is pressed later.
+        with.values().for_each(|text| self.typed_was(text));
         let hand = &mut self.hand_on(app)?.hand;
         let went = hand.go(&way, &with);
         let steps = told_steps(hand);
-        let look = hand.look().map(|l| as_text(&l)).unwrap_or_default();
+        let look = hand.look().map(|l| short(as_text(&l))).unwrap_or_default();
         self.store.note_way(&name, &went);
         if matches!(went.ended, Ended::Reached | Ended::AlreadySo) {
             return Ok(Answer::text(went.to_string()));
@@ -405,7 +436,10 @@ impl Tools for MacApps {
     }
 
     fn rest(&mut self) {
-        self.at_work.values_mut().for_each(|w| w.hand.rest());
+        self.at_work.values_mut().for_each(|w| {
+            w.hand.rest();
+            w.turn = None;
+        });
     }
 
     fn call(&mut self, name: &str, mut said: Value) -> Option<Answer> {
@@ -423,7 +457,7 @@ impl Tools for MacApps {
         let answer = match name {
             "apps" => Ok(self.apps()),
             "open_app" => self.open_app(app),
-            "look" => self.look(app),
+            "look" => self.look(app, &said),
             "picture" => self.picture(app),
             "steps" => self.steps(app),
             "keep_way" => self.keep_way(app, said),
@@ -500,8 +534,57 @@ fn told(report: &Report, whole: Option<String>) -> String {
         }
     }
     match whole {
-        Some(look) => told + "\nit shows now, all of it:\n" + &look,
-        None => told + "\n" + &report_as_text(report),
+        Some(look) => told + "\nit shows now, all of it:\n" + &short(look),
+        None => told + "\n" + &short(report_as_text(report)),
+    }
+}
+
+/// Whole lines up to a length, and how many are left out.
+fn short(text: String) -> String {
+    let Some((end, _)) = text.char_indices().nth(LONGEST_ANSWER) else {
+        return text;
+    };
+    let end = text[..end].rfind('\n').map_or(end, |at| at + 1);
+    let left = text[end..].lines().count();
+    format!(
+        "{}({left} more lines are left out; call look with find, a text of the part you need)\n",
+        &text[..end]
+    )
+}
+
+/// The parts that read so, with what they lie in, and of a list the whole row.
+fn only_about(look: &Look, text: &str) -> Look {
+    let text = text.trim().to_lowercase();
+    let reads = |t: &str| t.to_lowercase().contains(&text);
+    let mut kept = vec![false; look.parts.len()];
+    for (at, part) in look.parts.iter().enumerate() {
+        let told = [Some(&part.name), part.value.as_ref(), part.beside.as_ref()];
+        if !told.into_iter().flatten().any(|t| reads(t)) {
+            continue;
+        }
+        kept[at] = true;
+        let is_a_row = |n: usize| look.parts[n].role == "Row";
+        let mut row = is_a_row(at).then_some(at);
+        let mut depth = part.depth;
+        for outer in (0..at).rev() {
+            if look.parts[outer].depth < depth {
+                depth = look.parts[outer].depth;
+                kept[outer] = true;
+                row = if is_a_row(outer) { Some(outer) } else { row };
+            }
+        }
+        if let Some(row) = row {
+            let inner = look.parts[row + 1..].iter();
+            let count = inner
+                .take_while(|p| p.depth > look.parts[row].depth)
+                .count();
+            kept[row..=row + count].fill(true);
+        }
+    }
+    let parts = look.parts.iter().zip(kept);
+    Look {
+        parts: parts.filter(|(_, k)| *k).map(|(p, _)| p.clone()).collect(),
+        ..*look
     }
 }
 
@@ -564,8 +647,8 @@ fn shelf() -> Vec<(&'static str, bool, &'static str, Value)> {
         (
             "look",
             true,
-            "What the app shows now: one line per part with its number, role, name and value.",
-            json!({"app?": text()}),
+            "What the app shows now: one line per part with its number, role, name and value. With find only the parts that hold this text, with what they lie in: for a long list or page.",
+            json!({"app?": text(), "find?": text()}),
         ),
         (
             "press",
@@ -730,6 +813,51 @@ mod tests {
         ] {
             assert_eq!(base64(bytes.as_bytes()), text);
         }
+    }
+
+    fn shown(depth: u16, role: &str, name: &str) -> Part {
+        Part {
+            depth,
+            role: role.into(),
+            name: name.into(),
+            ..Part::default()
+        }
+    }
+
+    #[test]
+    fn a_search_tells_the_whole_row_and_no_other() {
+        let look = Look {
+            parts: vec![
+                shown(0, "Window", "Tools"),
+                shown(1, "Button", "Add"),
+                shown(1, "Table", ""),
+                shown(2, "Row", ""),
+                shown(3, "StaticText", "Drill"),
+                shown(3, "Button", "Remove"),
+                shown(2, "Row", ""),
+                shown(3, "StaticText", "Saw"),
+                shown(3, "Button", "Remove"),
+            ],
+            covered: true,
+            ..Look::default()
+        };
+        let found = only_about(&look, " SAW ");
+        let names: Vec<&str> = found.parts.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, ["Tools", "", "", "Saw", "Remove"]);
+        assert!(found.covered);
+        assert!(only_about(&look, "Hammer").parts.is_empty());
+    }
+
+    #[test]
+    fn a_long_answer_ends_at_a_line_and_says_so() {
+        assert_eq!(short("가\n".into()), "가\n");
+        let text = "1 Button \"가나다\"\n".repeat(LONGEST_ANSWER);
+        let told = short(text.clone());
+        assert!(told.chars().count() < LONGEST_ANSWER + 200);
+        let (lines, last) = told.trim_end().rsplit_once('\n').unwrap();
+        assert!(text.starts_with(lines));
+        let left = LONGEST_ANSWER - lines.lines().count();
+        assert!(last.starts_with(&format!("({left} more lines")), "{last}");
     }
 
     #[test]

@@ -19,7 +19,12 @@ quiet-hand --version
 fn main() -> std::process::ExitCode {
     use std::sync::Arc;
 
-    use serve::{allowed::Allowed, lines, mcp, store::Store, tools};
+    use serve::{
+        allowed::{self, Allowed},
+        lines, mcp,
+        store::Store,
+        tools,
+    };
 
     let mut borrow = false;
     let mut marks = true;
@@ -69,13 +74,18 @@ fn main() -> std::process::ExitCode {
         ["--version" | "-V"] => println!("quiet-hand {}", env!("CARGO_PKG_VERSION")),
         ["--help" | "-h"] => println!("{USAGE}"),
         [pid] => match pid.parse() {
-            Ok(pid) => match quiet_hand::Hand::on(pid) {
-                Ok(mut hand) => {
-                    hand.may_borrow_the_front = borrow;
-                    lines::serve(pid, hand);
+            Ok(pid) => {
+                if let Err(closed) = allowed::by_number(pid, !that_run_code.is_empty()) {
+                    return failed(&closed.to_string());
                 }
-                Err(refusal) => return failed(&refusal.to_string()),
-            },
+                match quiet_hand::Hand::on(pid) {
+                    Ok(mut hand) => {
+                        hand.may_borrow_the_front = borrow;
+                        lines::serve(pid, hand);
+                    }
+                    Err(refusal) => return failed(&refusal.to_string()),
+                }
+            }
             Err(_) => return wrong(&format!("unknown: {pid}")),
         },
         _ => return wrong("say what to do"),

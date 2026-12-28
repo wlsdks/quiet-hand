@@ -27,6 +27,7 @@ pub use way::{Keep, Mark, Proof, Step, Stop, Way};
 
 #[cfg(all(target_os = "macos", feature = "hand"))]
 pub use macos::{
-    App, Doing, Ended, Hand, Marks, Permission, Pictured, Went, draw_marks, installed, open,
-    permission, permission_at_all, picture, pictured, running, running_in_sight, wake,
+    App, Doing, Ended, Hand, Marks, Permission, Pictured, Went, bundle_id_of, draw_marks,
+    installed, open, permission, permission_at_all, picture, pictured, running, running_in_sight,
+    wake,
 };

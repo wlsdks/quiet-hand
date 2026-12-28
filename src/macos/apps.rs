@@ -9,7 +9,7 @@ use objc2_app_kit::{NSRunningApplication, NSWorkspace};
 use objc2_foundation::{NSBundle, NSString};
 use serde::Serialize;
 
-use super::peek;
+use super::{ax, peek};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct App {
@@ -25,6 +25,11 @@ pub struct App {
 /// of running apps goes stale in a program without an event loop.
 pub fn running() -> Vec<App> {
     apps(peek::owners())
+}
+
+/// What macOS knows the app of this process by. `None` for a program that is no app.
+pub fn bundle_id_of(pid: i32) -> Option<String> {
+    ax::bundle_id(pid)
 }
 
 /// The apps that have a window on the screen, for a person to choose from.
