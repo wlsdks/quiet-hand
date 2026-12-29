@@ -1264,11 +1264,12 @@ impl Hand {
             };
             // The old page has left and the new one is not there yet.
             let between = change.new.is_empty() && change.gone.len() > 3 && waited < QUIET_FOR;
-            if !change.is_empty() && !between && waited >= POINTER_STAYS {
+            let settled = since.elapsed() >= SETTLED_FOR;
+            if !change.is_empty() && !between && (settled || waited >= POINTER_STAYS) {
                 self.led_to.set(None);
                 self.set_out(&now);
             }
-            if !change.is_empty() && !between && since.elapsed() >= SETTLED_FOR {
+            if !change.is_empty() && !between && settled {
                 return (report(Outcome::Changed, change, false), Some(now));
             }
             if change.is_empty() && waited > QUIET_FOR {

@@ -613,13 +613,16 @@ fn what_the_person_does_not_agree_to_in_electron() {
     s.hand.marks = None;
     let shown = watch.join().unwrap();
     println!("{shown:#?} over {over:?}");
-    let [(there, _), (press, _), (next, sets_out)] = shown[..] else {
+    let [(there, _), (press, pressed), (next, sets_out)] = shown[..] else {
         panic!("{shown:?}");
     };
     assert!(there.at.is_some() && !there.now && press.now && next.at.is_some() && !next.now);
+    // It stays a moment where it has pressed, so that the press is seen, and is on its way
+    // before the next act is asked for.
+    let stays = sets_out - pressed;
     assert!(
-        sets_out + Duration::from_millis(80) < over,
-        "{sets_out:?} {over:?}"
+        stays > Duration::from_millis(80) && sets_out < over,
+        "{stays:?} {sets_out:?} {over:?}"
     );
     let to = "Remove Wrench".to_owned();
     assert_eq!(refused, Some(Refusal::NotAgreed { to: to.clone() }));
