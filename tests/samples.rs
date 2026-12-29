@@ -477,6 +477,37 @@ fn an_app_that_answers_badly() {
     );
 }
 
+/// A command of the menu bar goes to the window that the app takes for the key one. With several
+/// papers open that has to be the one that was just worked in, not the one that lies in front.
+#[test]
+#[ignore = "needs a Mac's accessibility permission and the built samples"]
+fn a_command_goes_to_the_paper_that_was_worked_in() {
+    let mut sample = Sample::start("papers");
+    let save = |sample: &mut Sample| {
+        let path = vec!["File".into(), "Save paper".into()];
+        sample.hand.act(&Act::Menu { path }).unwrap();
+        ["Front", "Behind", "Below"].map(|paper| sample.truth(paper).as_u64().unwrap())
+    };
+    // Nothing was worked in yet.
+    assert_eq!(save(&mut sample), [1, 0, 0]);
+    sample.write("Text of Behind", "hello").unwrap();
+    assert_eq!(save(&mut sample), [1, 1, 0]);
+    assert_eq!(save(&mut sample), [1, 2, 0], "and once more");
+    sample.write("Text of Below", "hello").unwrap();
+    assert_eq!(save(&mut sample), [1, 2, 1], "it has the same frame");
+    sample.write("Text of Front", "hello").unwrap();
+    assert_eq!(save(&mut sample), [2, 2, 1]);
+    // Who asks for another window means that one from there on.
+    sample.write("Text of Behind", "hello again").unwrap();
+    let path = vec!["Window".into(), "Front".into()];
+    sample.hand.act(&Act::Menu { path }).unwrap();
+    assert_eq!(save(&mut sample), [3, 2, 1]);
+    // Keys go the same way.
+    sample.write("Text of Below", "hello again").unwrap();
+    sample.hand.act(&Act::Key { key: Key::Escape }).unwrap();
+    assert_eq!(save(&mut sample), [3, 2, 102]);
+}
+
 /// A page stands still in a minimised window. What an act did there is not known, and is not
 /// told as nothing: a model would do it again.
 #[test]

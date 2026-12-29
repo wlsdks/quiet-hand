@@ -285,6 +285,8 @@ pub enum Refusal {
     /// Off, and the app is behind. Some apps keep a command off until they are
     /// in front; from behind nothing more can be tried.
     OffBehind,
+    /// The command would go to another window than the one that was worked in.
+    OtherWindow,
     /// The app does not tell whether this is on, so it cannot be set.
     Doubtful,
     CannotPress,
@@ -359,6 +361,9 @@ impl std::fmt::Display for Refusal {
             Self::SwitchedOff => f.write_str("the app has switched this off"),
             Self::OffBehind => f.write_str(
                 "the app has switched this off, and it is behind; some commands work only with the app in front, which this program may not do now",
+            ),
+            Self::OtherWindow => f.write_str(
+                "the app would do this in another of its windows than the one that was worked in, so it was not sent; bring that window forward with the Window menu first",
             ),
             Self::Doubtful => f.write_str(
                 "the app does not tell whether this is on; see it in a picture, press it once only if it is wrong there, and see it in a picture again",

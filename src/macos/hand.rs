@@ -159,6 +159,10 @@ pub struct Hand {
     /// active one gets no focus events, and a field that suggests entries drops
     /// its text the moment the page stops being it.
     pub(super) staying: Option<Awake>,
+    /// The window that was worked in last, and which one lay foremost afterwards.
+    worked: Option<(Element, i32)>,
+    /// The window that this act is for, if it is not the foremost one.
+    pub(super) goes_to: Option<isize>,
     /// The act before opened a menu of the system.
     pub(super) menu_was_open: bool,
     shows_a_page: bool,
@@ -261,6 +265,8 @@ impl Hand {
             borrowing: false,
             awake: false,
             staying: None,
+            worked: None,
+            goes_to: None,
             menu_was_open: false,
             shows_a_page: false,
             done: VecDeque::new(),
@@ -725,6 +731,7 @@ impl Hand {
         self.came_forward = false;
         // A refusal can name its numbers.
         self.led_to.set(None);
+        self.lead_into_window(act);
         let mut before = self.look()?;
         if self.lead_there(&before, act) {
             // Meanwhile something may have come up, or the part may be gone.
@@ -743,9 +750,10 @@ impl Hand {
         let opens_a_cell = matches!(act, Act::PressAt { twice: true, .. });
         let stays = self.needs_sight || self.shows_a_page || opens_a_cell;
         if (stays || self.staying.is_some()) && !self.in_front() {
+            let person = self.persons_app.as_ref();
             match &mut self.staying {
-                Some(awake) => awake.again(self.menu_was_open, self.persons_app.as_ref()),
-                none => *none = Awake::new(self.pid, self.persons_app.as_ref()),
+                Some(awake) => awake.again(self.menu_was_open, person, self.goes_to),
+                none => *none = Awake::new(self.pid, person, self.goes_to),
             }
         }
         self.menu_was_open = matches!(
@@ -884,6 +892,7 @@ impl Hand {
                     Key::Space => meant.and_then(|id| weighty::press(&before, id)),
                     _ => None,
                 })?;
+                self.lead_to_window()?;
                 self.key(*key)?;
             }
             Act::Choose { part, option } => {
@@ -941,12 +950,72 @@ impl Hand {
         report.came_forward = self.came_forward;
         report.took_ms = started.elapsed().as_millis() as u64;
         let meant = meant.filter(|_| !several);
+        self.remember_window(meant);
         self.note(act, meant, before, &report, after.as_ref());
         if let Some(after) = &after {
             self.known.remember(after);
         }
         self.after = after;
         Ok(report)
+    }
+
+    /// The one that was worked in last, as long as nothing has come before the others since.
+    pub(super) fn worked_window(&self) -> Option<&Element> {
+        let (window, foremost) = self.worked.as_ref()?;
+        (foremost_window(self.pid)?.number == *foremost).then_some(window)
+    }
+
+    /// Keys and the commands of the menu bar go to the key window, whichever that is. So the
+    /// one that was worked in has to be that, before the look that tells where the focus is.
+    fn lead_into_window(&mut self, act: &Act) {
+        self.goes_to = None;
+        let to_the_key_one = matches!(act, Act::Menu { .. } | Act::Key { .. });
+        let Some(window) = self.worked_window().filter(|_| to_the_key_one) else {
+            return;
+        };
+        if ax::is_main(&self.app, window) != Some(false) || self.in_front() {
+            return;
+        }
+        self.goes_to = self.number_of(window);
+        let (person, meant) = (self.persons_app.as_ref(), self.goes_to);
+        if meant.is_some() {
+            match &mut self.staying {
+                Some(awake) => awake.again(self.menu_was_open, person, meant),
+                none => *none = Awake::new(self.pid, person, meant),
+            }
+        }
+    }
+
+    /// Its number, which no app tells: it is the one with the same frame.
+    fn number_of(&self, window: &Element) -> Option<isize> {
+        let frame = ax::frame(window)?;
+        let same = |(x, y, w, h): (f64, f64, f64, f64)| {
+            let gaps = [x - frame.0, y - frame.1, w - frame.2, h - frame.3];
+            gaps.iter().all(|gap| gap.abs() < 1.0)
+        };
+        let told = ax::elements(&*ax::value(&self.app, "AXWindows").ok()?);
+        let told = told.iter().filter(|w| ax::frame(w).is_some_and(same));
+        let told: Vec<&Element> = told.collect();
+        let ours = peek::windows().into_iter().filter(|w| {
+            w.owner == self.pid && w.seen && same((w.frame.x, w.frame.y, w.frame.w, w.frame.h))
+        });
+        let ours: Vec<_> = ours.collect();
+        // Papers opened one after another can lie exactly on each other. Both lists go from
+        // the front to the back.
+        let nth = told.iter().position(|w| *w == window)?;
+        (told.len() == ours.len()).then(|| ours[nth].number as isize)
+    }
+
+    fn remember_window(&mut self, meant: Option<u32>) {
+        let foremost = foremost_window(self.pid).map(|w| w.number);
+        let part = meant.and_then(|id| self.parts.get(&id));
+        self.worked = match part {
+            Some(part) => window_around(part).zip(foremost),
+            // A command can bring another window, and that is the one meant from there on.
+            None => self.worked.take().filter(|(window, before)| {
+                foremost == Some(*before) && ax::is_main(&self.app, window) != Some(false)
+            }),
+        };
     }
 
     /// Asked right before anything goes to the app. Finding the part takes time too.
@@ -1560,6 +1629,18 @@ fn lies_in(inner: &Element, outer: &Element) -> bool {
         }
     }
     false
+}
+
+/// None in a sheet, which takes the commands itself.
+fn window_around(part: &Element) -> Option<Element> {
+    let mut here = part.clone();
+    loop {
+        match ax::role(&here).as_str() {
+            "Window" => return Some(here),
+            "Sheet" | "Application" | "" => return None,
+            _ => here = ax::around(&here)?.0,
+        }
+    }
 }
 
 fn only_one<T>(mut of: impl Iterator<Item = T>) -> Option<T> {

@@ -292,6 +292,12 @@ pub fn around(element: &AXUIElement) -> Option<(Element, String)> {
     Some((outer, role))
 }
 
+/// Whether the commands of the menu bar go to this window, if the app tells.
+pub fn is_main(app: &AXUIElement, window: &AXUIElement) -> Option<bool> {
+    let main = element(&*value(app, "AXMainWindow").ok()?)?;
+    Some(&*main == window)
+}
+
 /// The words of an action the app made up itself. The system hands it over as
 /// `Name:Delete`, a line for its target and one for its selector.
 pub fn spoken(action: &str) -> Option<&str> {
