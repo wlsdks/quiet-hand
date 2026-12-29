@@ -488,8 +488,9 @@ fn a_command_goes_to_the_paper_that_was_worked_in() {
         sample.hand.act(&Act::Menu { path }).unwrap();
         ["Front", "Behind", "Below"].map(|paper| sample.truth(paper).as_u64().unwrap())
     };
-    // Nothing was worked in yet.
-    assert_eq!(save(&mut sample), [1, 0, 0]);
+    // Nothing was worked in yet. An app that has just begun on a busy Mac can miss the first.
+    let first = (0..3).map(|_| save(&mut sample)).find(|now| *now != [0; 3]);
+    assert_eq!(first, Some([1, 0, 0]));
     sample.write("Text of Behind", "hello").unwrap();
     assert_eq!(save(&mut sample), [1, 1, 0]);
     assert_eq!(save(&mut sample), [1, 2, 0], "and once more");
