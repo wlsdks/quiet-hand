@@ -2,6 +2,16 @@
 
 Versions are 0.0.x for now: any of them may change the interface.
 
+## 0.0.12 (2026-12-29)
+
+- **A number box of a Qt app could be left with a wrong number.** Asked for 60 instead of 25, Tiled held 429496755 afterwards. The answer
+  did say that it had not worked, but the wrong number stayed. A step, as the arrows of a box do it, is a tenth of the whole range there.
+  A number is typed now, and a step that leads away from what was asked is taken back at once.
+- The year, the month, the hour and the like in a date field of a page can be set, each in its own box. Before, most of them took nothing.
+- 0.0.11 was compared with 0.0.9 on 24 tasks in 3 apps new to it, written by an AI that did not know the tool, twice each: both did all
+  48, and no difference was shown but in refusals, 47 instead of 71. The two faults above were found there. The three tasks they
+  touched took 9 calls in the mean instead of 29 after the repair, which was made for them.
+
 ## 0.0.11 (2026-12-29)
 
 For apps made with Qt. Tried on one of them, DB Browser for SQLite.
