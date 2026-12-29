@@ -2,6 +2,16 @@
 
 Versions are 0.0.x for now: any of them may change the interface.
 
+## 0.0.11 (2026-12-29)
+
+For apps made with Qt. Tried on one of them, DB Browser for SQLite.
+
+- An entry of a selection box can be chosen, with `set` or a press, and the answer tells whether the box shows it afterwards. The app told
+  two of the four entries; the others are read from the open list, on this Mac alone, which needs the permission to record the screen.
+  Without it the answer says that there may be more. Right in 16 of 16 choices; before, it could not be done.
+- A cell of a table can be written into: press "Add", or `press_at` with `twice`, then `set` the field that opens and press Enter. The
+  field shut at once before, and no look told it. Right in 14 of 14 cells.
+
 ## 0.0.10 (2026-12-29)
 
 - A press comes when the drawn pointer is there, at a pace an eye can follow, and the ripple stays where the press was. Before, the press

@@ -361,7 +361,11 @@ fn from_behind(name: &'static str) {
         tell(task, result == Ok(true), started.elapsed(), result.err());
     }
     if name == "swiftui" {
-        sample.press("Remove Drill").unwrap();
+        if let Err(refusal) = sample.press("Remove Drill") {
+            // What went before tells why.
+            let shown = as_text(&sample.hand.look().unwrap());
+            panic!("{refusal}\n{report}{shown}");
+        }
         let started = Instant::now();
         let result = sample.hand.act(&Act::Menu {
             path: vec!["File".into(), "Save tools".into()],

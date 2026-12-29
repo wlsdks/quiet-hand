@@ -53,6 +53,10 @@ pub fn pictured(pid: i32) -> Option<Pictured> {
 /// one it is and its size in points, which `Act::PressAt` counts in.
 pub fn picture(pid: i32, file: &Path) -> Result<Pictured, Refusal> {
     let window = pictured(pid).ok_or(Refusal::NoSuchPart)?;
+    take(window, file)
+}
+
+fn take(window: Pictured, file: &Path) -> Result<Pictured, Refusal> {
     let done = Command::new("/usr/sbin/screencapture")
         .args(["-x", "-o", "-l", &window.window.to_string()])
         .arg(file)
@@ -83,6 +87,27 @@ pub fn written_in(file: &Path, of: &Pictured) -> Result<Vec<Written>, Refusal> {
     // Read here, for whoever asks may delete the file as soon as there is an answer.
     let (bytes, of) = (fs::read(file).map_err(cannot_read)?, *of);
     read_in_time(bytes, of, READ_WITHIN)
+}
+
+/// Reads the text in one window, if macOS does it that soon. The picture is gone afterwards.
+pub(super) fn read_window(
+    window: &peek::Window,
+    within: Duration,
+) -> Result<Vec<Written>, Refusal> {
+    let of = Pictured {
+        window: window.number,
+        width: window.frame.w,
+        height: window.frame.h,
+    };
+    let name = format!(
+        "quiet-hand-list-{}-{}.png",
+        std::process::id(),
+        window.number
+    );
+    let file = std::env::temp_dir().join(name);
+    let bytes = take(of, &file).and_then(|_| fs::read(&file).map_err(cannot_read));
+    let _ = fs::remove_file(&file);
+    read_in_time(bytes?, of, within)
 }
 
 /// Has macOS get ready to read pictures, which the first reading would wait for. It takes a

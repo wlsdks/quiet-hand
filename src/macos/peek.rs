@@ -151,6 +151,19 @@ pub static MARKS_DRAWN_BY: AtomicI32 = AtomicI32::new(0);
 /// The windows on the screen from the front to the back. Only owners, numbers
 /// and frames are read, no titles.
 pub fn windows() -> Vec<Window> {
+    // Ordinary windows, those that float above them and dialogs. The menu bar
+    // and the Dock lie higher.
+    windows_in(0.0..=8.0)
+}
+
+/// The lists and menus that an app has opened above everything else.
+pub fn opened_by(pid: i32) -> Vec<Window> {
+    let mut windows = windows_in(9.0..=f64::MAX);
+    windows.retain(|w| w.owner == pid && w.seen);
+    windows
+}
+
+fn windows_in(layers: std::ops::RangeInclusive<f64>) -> Vec<Window> {
     let list = CGWindowListCopyWindowInfo(
         CGWindowListOption::OptionOnScreenOnly | CGWindowListOption::ExcludeDesktopElements,
         0,
@@ -166,10 +179,8 @@ pub fn windows() -> Vec<Window> {
             let value = window.get(&CFString::from_static_str(key))?;
             value.downcast_ref::<CFNumber>()?.as_f64()
         };
-        // Ordinary windows, those that float above them and dialogs. The menu bar
-        // and the Dock lie higher.
         let layer = number("kCGWindowLayer").unwrap_or(-1.0);
-        if !(0.0..=8.0).contains(&layer) {
+        if !layers.contains(&layer) {
             continue;
         }
         let Some(frame) = frame_of(&window) else {

@@ -21,7 +21,7 @@ use super::{
     marks::{self, Doing},
     overlay::ARRIVES,
     peek,
-    picture::foremost_window,
+    picture::{self, foremost_window},
     reach, words,
 };
 use crate::{
@@ -49,6 +49,8 @@ const MOST_ANEW: usize = 2;
 const POINTER_STAYS: Duration = Duration::from_millis(120);
 /// A busy app takes over a second to open a menu.
 pub(super) const MENU_OPENS_WITHIN: Duration = Duration::from_millis(1_500);
+/// A list that is open lies over the person's windows, so nobody waits long for its reading.
+const LIST_READ_WITHIN: Duration = Duration::from_secs(3);
 /// How long the app has to show the same before it counts as settled.
 const SETTLED_FOR: Duration = Duration::from_millis(100);
 /// Chromium takes about two seconds to become ready.
@@ -581,12 +583,51 @@ impl Hand {
             self.parts.insert(id, element);
             look.parts.push(part);
         }
+        self.add_open_cell(&mut look, &mut numbers);
         self.numbers = numbers;
         HIGHEST.fetch_max(self.next - 1, Ordering::Relaxed);
         self.doubt(&mut look, first_new);
         look.covered = self.covered;
         look.took_ms = started.elapsed().as_millis() as u64;
         Ok(look)
+    }
+
+    /// The field that a table of Qt opens over a cell is no child of the table. Only the
+    /// focus tells of it.
+    fn add_open_cell(&mut self, look: &mut Look, numbers: &mut HashMap<Element, u32>) {
+        if look.parts.iter().any(|p| p.focused && words::takes_text(p)) {
+            return;
+        }
+        let element = |of: &Element, name: &'static str| {
+            ax::value(of, name).ok().and_then(|v| ax::element(&v))
+        };
+        let Some(field) = element(&self.app, "AXFocusedUIElement") else {
+            return;
+        };
+        if numbers.contains_key(&field) {
+            return;
+        }
+        let holder = element(&field, "AXParent").and_then(|p| numbers.get(&p).copied());
+        let Some(at) = look.parts.iter().position(|p| Some(p.id) == holder) else {
+            return;
+        };
+        let depth = look.parts[at].depth;
+        let id = *self.numbers.get(&field).unwrap_or(&self.next);
+        let Ok((mut part, _)) = self.read(&field, id, depth + 1) else {
+            return;
+        };
+        if !words::takes_text(&part) {
+            return;
+        }
+        if id == self.next {
+            self.next += 1;
+        }
+        part.focused = true;
+        let inside = look.parts[at + 1..].iter().take_while(|p| p.depth > depth);
+        let end = at + 1 + inside.count();
+        numbers.insert(field.clone(), id);
+        self.parts.insert(id, field);
+        look.parts.insert(end, part);
     }
 
     /// Takes away the state of a switch that is there for the keyboard only.
@@ -617,6 +658,7 @@ impl Hand {
                 part.value = None;
             }
         }
+        tell_what_is_chosen(look);
         self.tell_what_is_beside(look);
     }
 
@@ -697,7 +739,10 @@ impl Hand {
             }
         }
         self.shows_a_page = before.parts.iter().any(|p| p.role == "WebArea");
-        if (self.needs_sight || self.shows_a_page) && !self.in_front() {
+        // A cell that is open for writing shuts as soon as the app goes to rest.
+        let opens_a_cell = matches!(act, Act::PressAt { twice: true, .. });
+        let stays = self.needs_sight || self.shows_a_page || opens_a_cell;
+        if (stays || self.staying.is_some()) && !self.in_front() {
             match &mut self.staying {
                 Some(awake) => awake.again(self.menu_was_open, self.persons_app.as_ref()),
                 none => *none = Awake::new(self.pid, self.persons_app.as_ref()),
@@ -724,7 +769,19 @@ impl Hand {
                 meant = Some(part.id);
                 blind = part.doubtful;
                 self.agreed(weighty::press(&before, part.id))?;
-                self.press(&part, &element)?;
+                let shut = |list: &&Part| self.is_shut_list(&before, list.id);
+                if let Some(list) = way_in(&before, part.id).filter(shut) {
+                    // An entry of a list that is shut, or that was opened by the act before.
+                    let list = list.clone();
+                    let holder = self.parts.get(&list.id).cloned();
+                    let holder = holder.ok_or(Refusal::NoSuchPart)?;
+                    self.choose_drawn(&list, &holder, &part.name)?;
+                    aim = Some(Aim::whole(list, &part.name));
+                } else if let Some((window, at)) = self.opened_around(&part, &element) {
+                    self.click_opened(&window, at)?;
+                } else {
+                    self.press(&part, &element)?;
+                }
             }
             Act::PressAt { x, y, twice } => {
                 let window = foremost_window(self.pid);
@@ -771,7 +828,7 @@ impl Hand {
                 let (part, element) = self.find_control(&before, part, to)?;
                 self.mark(Some(&element));
                 meant = Some(part.id);
-                if part.role == "PopUpButton" {
+                if matches!(part.role.as_str(), "PopUpButton" | "ComboBox") {
                     self.agreed_by_name(Some(to))?;
                 }
                 self.set(&before, &part, &element, to)?;
@@ -1133,6 +1190,9 @@ impl Hand {
         if part.role == "PopUpButton" {
             return self.choose(before, part, element, to);
         }
+        if self.is_shut_list(before, part.id) {
+            return self.choose_drawn(part, element, to);
+        }
         if is_a_date(part) {
             return self.set_date(element, to);
         }
@@ -1252,6 +1312,112 @@ impl Hand {
             return self.with_the_front(|hand| hand.press_here(part, element));
         }
         self.press_here(part, element)
+    }
+
+    /// One that no text can be written into. A page has lists of its own kind.
+    fn is_shut_list(&self, look: &Look, id: u32) -> bool {
+        let settable = |e: &Element| ax::settable(e, "AXValue");
+        !self.shows_a_page
+            && look
+                .parts
+                .iter()
+                .any(|p| p.id == id && p.role == "ComboBox")
+            && (!choices(look, id).is_empty() || !peek::opened_by(self.pid).is_empty())
+            && !self.parts.get(&id).is_none_or(settable)
+    }
+
+    /// A list as Qt makes it: it tells entries while it is shut, not always all of them, and
+    /// answers "done" to a press on one without doing it. It opens as a small window above all
+    /// others, and there an entry is picked by the pointer. What it then shows tells whether
+    /// it was.
+    fn choose_drawn(
+        &mut self,
+        part: &Part,
+        element: &Element,
+        option: &str,
+    ) -> Result<(), Refusal> {
+        let look = self.see()?;
+        let told = choices(&look, part.id).into_iter();
+        let told: Vec<String> = told.map(|p| p.name.clone()).collect();
+        if told.iter().filter(|name| *name == option).count() > 1 {
+            // Which of them is meant only the person knows.
+            return Err(Refusal::CannotPress);
+        }
+        if peek::opened_by(self.pid).is_empty() {
+            self.send(element, "AXPress")?;
+        }
+        let picked = self.pick_in_opened(option, told);
+        // Left open it would lie over the person's windows.
+        if picked.is_err() && !peek::opened_by(self.pid).is_empty() {
+            let _ = keys::press(self.pid, Key::Escape);
+        }
+        picked?;
+        self.shows_choice(part, option)
+    }
+
+    fn pick_in_opened(&mut self, option: &str, told: Vec<String>) -> Result<(), Refusal> {
+        let started = Instant::now();
+        let mut last = None;
+        while started.elapsed() < MENU_OPENS_WITHIN {
+            sleep(BETWEEN_LOOKS);
+            let opened = peek::opened_by(self.pid);
+            let [window] = &opened[..] else { continue };
+            // It may still be growing.
+            if last.replace(window.frame) != Some(window.frame) {
+                continue;
+            }
+            let at = if told.iter().any(|name| name == option) {
+                let look = self.see()?;
+                let called = |p: &&Part| p.role == "StaticText" && p.name == option;
+                let entries = look.parts.iter().filter(called);
+                let middles = entries.filter_map(|p| {
+                    let (x, y, w, h) = ax::frame(self.parts.get(&p.id)?)?;
+                    Some((x + w / 2.0, y + h / 2.0))
+                });
+                only_one(middles.filter(|at| window.frame.holds(*at)))
+            } else {
+                Some(read_entry(window, option, &told)?)
+            };
+            let Some(at) = at else { continue };
+            return self.click_opened(window, at);
+        }
+        Err(Refusal::CannotPress)
+    }
+
+    fn click_opened(&self, window: &peek::Window, at: (f64, f64)) -> Result<(), Refusal> {
+        self.last_word()?;
+        let at = (at.0 - window.frame.x, at.1 - window.frame.y);
+        awake::click(self.pid, window.number as isize, at, 1);
+        Ok(())
+    }
+
+    /// The small window that an entry lies in, once its list is open.
+    fn opened_around(&self, part: &Part, element: &Element) -> Option<(peek::Window, (f64, f64))> {
+        if self.shows_a_page || part.role != "StaticText" {
+            return None;
+        }
+        let (x, y, w, h) = ax::frame(element)?;
+        let at = (x + w / 2.0, y + h / 2.0);
+        let mut opened = peek::opened_by(self.pid).into_iter();
+        Some((opened.find(|window| window.frame.holds(at))?, at))
+    }
+
+    fn shows_choice(&mut self, part: &Part, option: &str) -> Result<(), Refusal> {
+        let started = Instant::now();
+        loop {
+            sleep(BETWEEN_LOOKS);
+            let look = self.see()?;
+            let now = look.parts.iter().find(|p| p.id == part.id);
+            // A page made for the choice may have taken the place of the list.
+            let Some(now) = now else { return Ok(()) };
+            let now = now.value.clone().unwrap_or_default();
+            if now == option {
+                return Ok(());
+            }
+            if started.elapsed() > QUIET_FOR {
+                return Err(Refusal::NotTaken { now });
+            }
+        }
     }
 
     fn offer(&self, element: &Element, name: &str) -> Result<(), Refusal> {
@@ -1396,6 +1562,73 @@ fn lies_in(inner: &Element, outer: &Element) -> bool {
     false
 }
 
+fn only_one<T>(mut of: impl Iterator<Item = T>) -> Option<T> {
+    of.next().filter(|_| of.next().is_none())
+}
+
+/// Where an entry stands that the app shows and does not tell.
+fn read_entry(window: &peek::Window, option: &str, told: &[String]) -> Result<(f64, f64), Refusal> {
+    if !picture::may_see_the_screen() {
+        let why = format!(
+            "there is no permission to record the screen. The app tells only {told:?} of this list, and may show more"
+        );
+        return Err(Refusal::CannotRead { why });
+    }
+    let lines = picture::read_window(window, LIST_READ_WITHIN)?;
+    let meant = lines.iter().filter(|l| l.text.trim() == option);
+    let middle = |l: &picture::Written| {
+        let (x, y) = (l.x + l.w / 2.0, l.y + l.h / 2.0);
+        (window.frame.x + x, window.frame.y + y)
+    };
+    only_one(meant).map(middle).ok_or_else(|| {
+        let mut all = told.to_vec();
+        let read = lines.iter().map(|l| l.text.trim().to_owned());
+        all.extend(read.filter(|l| !told.contains(l)));
+        Refusal::only(all)
+    })
+}
+
+/// The entries that a list tells while it is shut.
+fn choices(look: &Look, id: u32) -> Vec<&Part> {
+    let mut parts = look.parts.iter().skip_while(|p| p.id != id);
+    let Some(list) = parts.next().filter(|p| p.role == "ComboBox") else {
+        return Vec::new();
+    };
+    let inner = parts.take_while(|p| p.depth > list.depth);
+    inner
+        .filter(|p| p.role == "StaticText" && !p.name.is_empty())
+        .collect()
+}
+
+/// The list that this is an entry of.
+fn way_in(look: &Look, id: u32) -> Option<&Part> {
+    let lists = look.parts.iter().filter(|p| p.role == "ComboBox");
+    { lists }.find(|list| choices(look, list.id).iter().any(|p| p.id == id))
+}
+
+/// A list of Qt gives what is chosen as its name, and a name is for what never changes. It
+/// need not be among the entries, for not all of them are told.
+fn tell_what_is_chosen(look: &mut Look) {
+    // The lists of a page have names of their own.
+    if look.parts.iter().any(|p| p.role == "WebArea") {
+        return;
+    }
+    // While it is open its entries lie in no window.
+    let is_open = |name: &str| {
+        let mut parts = look.parts.iter();
+        parts.any(|p| p.depth == 0 && p.role == "StaticText" && p.name == name)
+    };
+    let chosen = |p: &&Part| {
+        p.role == "ComboBox"
+            && p.value.is_none()
+            && (!choices(look, p.id).is_empty() || is_open(&p.name))
+    };
+    let chosen: Vec<u32> = look.parts.iter().filter(chosen).map(|p| p.id).collect();
+    for part in look.parts.iter_mut().filter(|p| chosen.contains(&p.id)) {
+        part.value = Some(std::mem::take(&mut part.name));
+    }
+}
+
 /// Looks once for nobody, so that the app has its page ready when it is needed.
 /// Chromium takes about two seconds for that, once, and begins with the first look.
 /// No window is moved.
@@ -1484,4 +1717,55 @@ fn is_a_frame(role: &str) -> bool {
 
 fn can_be_pressed(part: &Part) -> bool {
     part.pressable || part.selectable
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn look(parts: &[(u32, u16, &str, &str)]) -> Look {
+        let part = |&(id, depth, role, name): &(u32, u16, &str, &str)| Part {
+            id,
+            depth,
+            role: role.into(),
+            name: name.into(),
+            ..Part::default()
+        };
+        Look {
+            parts: parts.iter().map(part).collect(),
+            ..Look::default()
+        }
+    }
+
+    fn told(mut look: Look) -> (String, Option<String>) {
+        tell_what_is_chosen(&mut look);
+        let list = look.parts.into_iter().find(|p| p.role == "ComboBox");
+        list.map(|p| (p.name, p.value)).unwrap()
+    }
+
+    #[test]
+    fn what_a_list_shows_is_its_value_and_no_name() {
+        let shut = [
+            (1, 0, "Window", "Shop"),
+            (2, 1, "ComboBox", "stock"),
+            (3, 2, "List", ""),
+            (4, 3, "StaticText", "orders"),
+            (5, 1, "StaticText", "Total"),
+        ];
+        let names = |look: &Look| choices(look, 2).iter().map(|p| p.id).collect::<Vec<_>>();
+        assert_eq!(names(&look(&shut)), [4]);
+        // Also when it is none of the entries that the app tells.
+        assert_eq!(told(look(&shut)), (String::new(), Some("stock".into())));
+        let open = [
+            (6, 0, "StaticText", "stock"),
+            (1, 0, "Window", "Shop"),
+            (2, 1, "ComboBox", "stock"),
+        ];
+        assert_eq!(told(look(&open)), (String::new(), Some("stock".into())));
+        // One without entries is a field with a name, and so is each on a page.
+        assert_eq!(told(look(&open[1..])), ("stock".into(), None));
+        let mut page = shut.to_vec();
+        page.push((9, 0, "WebArea", ""));
+        assert_eq!(told(look(&page)), ("stock".into(), None));
+    }
 }
