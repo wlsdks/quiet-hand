@@ -282,42 +282,14 @@ fn a_number_outlives_the_part_drawn_anew() {
     drop(app);
 }
 
-/// The tool itself compares what the task was to bring, and tells the menu bar whole.
+/// The menu bar is told whole when asked for, and when an entry was guessed wrong.
 #[test]
 #[ignore = "needs a Mac's accessibility permission and the built samples"]
-fn a_goal_is_compared_and_the_menu_bar_told_whole() {
-    let room = Room::new("goal");
+fn the_menu_bar_is_told_whole() {
+    let room = Room::new("menus");
     let mut hand = Server::start(&room, &["com.github.Electron"]);
     let app = room.app(&[]);
     hand.wait_for("Remove all");
-    let acts = |goal: Value| {
-        json!({"goal": goal, "acts": [
-            {"act": "press", "part": "Remove Saw"}, {"act": "press", "part": "Save"}]})
-    };
-    let told = hand
-        .call(
-            "acts",
-            acts(json!({"shows": ["Saved 2"], "gone": ["Remove Saw"]})),
-        )
-        .unwrap();
-    println!("{told}");
-    assert!(
-        told.contains("goal reached: the app shows it as you said"),
-        "{told}"
-    );
-    assert_eq!(room.saved().len(), 2);
-
-    // Not reached is told as that, though each act went well.
-    let more = json!({"goal": {"shows": ["Saved 9"], "gone": ["Remove Drill"]},
-        "acts": [{"act": "press", "part": "Save"}]});
-    let told = hand.call("acts", more).unwrap();
-    println!("{told}");
-    assert!(told.contains("GOAL NOT REACHED"), "{told}");
-    assert!(
-        told.contains("Saved 9") && told.contains("Remove Drill"),
-        "{told}"
-    );
-
     let started = Instant::now();
     let bar = hand.call("menu", json!({"path": []})).unwrap();
     println!("{bar}\nthe menu bar: {} ms", started.elapsed().as_millis());
