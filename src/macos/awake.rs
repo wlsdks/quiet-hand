@@ -37,15 +37,17 @@ pub struct Awake {
 }
 
 impl Awake {
-    /// `None` if the app shows no window that could be the key one.
-    pub fn new(pid: i32, front: Option<&ax::Element>) -> Option<Self> {
+    /// `None` if the app shows no window that could be the key one. That is the foremost
+    /// one, unless another is meant.
+    pub fn new(pid: i32, front: Option<&ax::Element>, meant: Option<isize>) -> Option<Self> {
         let window = foremost_window(pid)?.number as isize;
+        let window = meant.unwrap_or(window);
         let mut awake = Self {
             pid,
             window,
             told: None,
         };
-        awake.again(false, front);
+        awake.again(false, front, meant);
         Some(awake)
     }
 
@@ -57,10 +59,11 @@ impl Awake {
     ///
     /// In a row of acts it lasts: with the same window, the same app in front and
     /// only a moment gone, nothing has to be said.
-    pub fn again(&mut self, after_a_menu: bool, front: Option<&ax::Element>) {
+    pub fn again(&mut self, after_a_menu: bool, front: Option<&ax::Element>, meant: Option<isize>) {
         let before = self.window;
-        if let Some(window) = foremost_window(self.pid) {
-            self.window = window.number as isize;
+        let foremost = || foremost_window(self.pid).map(|w| w.number as isize);
+        if let Some(window) = meant.or_else(foremost) {
+            self.window = window;
         }
         let app = ax::app(self.pid);
         let lasts = |(at, who): &(Instant, Option<ax::Element>)| {

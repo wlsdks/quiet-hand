@@ -2,7 +2,15 @@
 
 Versions are 0.0.x for now: any of them may change the interface.
 
+## 0.0.13 (2026-12-29)
+
+- **A key or a command of the menu bar could go to another window of the app.** They went to the foremost one, also after an act in one
+  behind it: "Save" was off or saved another paper, and "Close" would have closed that. They go to the window that was worked in last now,
+  also if two lie exactly on each other. If the app would still do it elsewhere, nothing is sent (`Refusal::OtherWindow`).
+
 ## 0.0.12 (2026-12-29)
+
+There are no files of this version to download; 0.0.13 holds all of it.
 
 - **A number box of a Qt app could be left with a wrong number.** Asked for 60 instead of 25, Tiled held 429496755 afterwards. The answer
   did say that it had not worked, but the wrong number stayed. A step, as the arrows of a box do it, is a tenth of the whole range there.

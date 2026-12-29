@@ -250,6 +250,26 @@ impl Hand {
         Err(told(drawn.iter().filter(|p| p.role == "MenuItem")))
     }
 
+    /// "Close" in another paper than the one that was worked in could lose work.
+    pub(super) fn lead_to_window(&self) -> Result<(), Refusal> {
+        let Some(window) = self.worked_window() else {
+            return Ok(());
+        };
+        let elsewhere = || ax::is_key(&self.app, window) == Some(false);
+        if !elsewhere() {
+            return Ok(());
+        }
+        let _ = ax::set_true(window, "AXMain");
+        let started = Instant::now();
+        while elsewhere() {
+            if started.elapsed() > QUIET_FOR {
+                return Err(Refusal::OtherWindow);
+            }
+            sleep(BETWEEN_LOOKS);
+        }
+        Ok(())
+    }
+
     /// Apps send many commands to the window in front, and from behind they reach
     /// nothing. So the app is told that it is the active one while `act` runs. If
     /// it may be in front and nobody is using the mouse or the keyboard, it is
@@ -280,7 +300,7 @@ impl Hand {
         if self.staying.is_some() {
             return act(self);
         }
-        let awake = Awake::new(self.pid, self.persons_app.as_ref());
+        let awake = Awake::new(self.pid, self.persons_app.as_ref(), self.goes_to);
         self.awake = true;
         let result = act(self);
         self.awake = false;
@@ -424,6 +444,7 @@ impl Hand {
             enabled.and_then(|e| ax::flag(&e)) == Some(false)
         };
         self.with_the_front(|hand| {
+            hand.lead_to_window()?;
             // An app decides what is on only when it opens the menu.
             if switched_off()
                 && let Some(title) = title_in_bar
