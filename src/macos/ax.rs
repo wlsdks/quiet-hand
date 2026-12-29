@@ -167,6 +167,11 @@ pub fn lies_at(app: &AXUIElement, at: (f64, f64)) -> Option<Element> {
     (error == AXError::Success).then(|| unsafe { CFRetained::from_raw(found) })
 }
 
+/// Whether the app has done away with this part.
+pub fn is_gone(element: &AXUIElement) -> bool {
+    matches!(value(element, "AXRole"), Err(AXError::InvalidUIElement))
+}
+
 /// An entry of a list in an app made with Qt. It says it can be pressed, answers "done" and
 /// does nothing; only the pointer picks it. Told from other groups by what Qt alone gives a
 /// group: the line its caret is in.

@@ -43,6 +43,8 @@ pub(super) const QUIET_FOR: Duration = Duration::from_millis(500);
 /// More than an app without a page needs to show a text it has taken.
 const ANSWERS_AT_ONCE: Duration = Duration::from_millis(150);
 const LONGEST_WAIT: Duration = Duration::from_secs(3);
+/// How often an act looks again for a part that was made anew under it.
+const MOST_ANEW: usize = 2;
 /// So long the pointer in the picture stays where it has pressed.
 const POINTER_STAYS: Duration = Duration::from_millis(120);
 /// A busy app takes over a second to open a menu.
@@ -621,7 +623,19 @@ impl Hand {
     /// Does one act and tells what the app shows differently afterwards.
     pub fn act(&mut self, act: &Act) -> Result<Report, Refusal> {
         self.acted = None;
-        let report = self.act_now(act);
+        let known = self.after.clone().filter(|_| self.wary);
+        let mut report = self.act_now(act);
+        // The app has made the part anew between the look and the act, or was seen half drawn.
+        // Nothing has gone to it, so nothing is done twice.
+        for _ in 0..MOST_ANEW {
+            let missed = matches!(report, Err(Refusal::NoSuchPart | Refusal::Gone { .. }));
+            if !missed || self.sent.load(Ordering::SeqCst) {
+                break;
+            }
+            sleep(BETWEEN_LOOKS);
+            self.after.clone_from(&known);
+            report = self.act_now(act);
+        }
         self.acted = Some(Instant::now());
         self.then_at = None;
         report
@@ -1169,6 +1183,9 @@ impl Hand {
     }
 
     fn click_on(&mut self, element: &Element) -> Result<(), Refusal> {
+        if ax::is_gone(element) {
+            return Err(Refusal::NoSuchPart);
+        }
         let (x, y, w, h) = ax::frame(element).ok_or(Refusal::CannotPress)?;
         let middle = (x + w / 2.0, y + h / 2.0);
         // Something else of the app may lie over it by now and would take the click.

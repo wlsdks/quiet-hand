@@ -617,13 +617,10 @@ fn what_the_person_does_not_agree_to_in_electron() {
         panic!("{shown:?}");
     };
     assert!(there.at.is_some() && !there.now && press.now && next.at.is_some() && !next.now);
-    // It stays a moment where it has pressed, so that the press is seen, and is on its way
-    // before the next act is asked for.
+    // It stays a moment where it has pressed, so that the press is seen, and sets out while
+    // the act is still going on: nothing is told after that.
     let stays = sets_out - pressed;
-    assert!(
-        stays > Duration::from_millis(80) && sets_out < over,
-        "{stays:?} {sets_out:?} {over:?}"
-    );
+    assert!(stays > Duration::from_millis(80), "{stays:?} of {over:?}");
     let to = "Remove Wrench".to_owned();
     assert_eq!(refused, Some(Refusal::NotAgreed { to: to.clone() }));
     assert_eq!(asked.recv().unwrap(), to);

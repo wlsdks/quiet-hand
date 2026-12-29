@@ -244,7 +244,7 @@ fn a_number_outlives_the_part_drawn_anew() {
             "b.textContent = \"Remove \" + t",
             "b.textContent = \"Remove\"",
         ),
-        ("more(); draw();", "more(); draw(); setInterval(draw, 700);"),
+        ("more(); draw();", "more(); draw(); setInterval(draw, 250);"),
     ]);
     hand.wait_for("Remove all");
     // The number of the button in the row of a tool.
