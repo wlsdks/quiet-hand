@@ -19,12 +19,14 @@ use super::{
     heard::{Ear, Heard},
     keys,
     marks::{self, Doing},
+    overlay::ARRIVES,
     peek,
     picture::foremost_window,
     reach, words,
 };
 use crate::{
     Act, Asked, Key, Look, Outcome, Part, Refusal, Report, Target, difference,
+    known::Known,
     model::{is_a_number, is_a_switch, same_number},
     way::{self, Done},
     weighty::{self, is_weighty},
@@ -41,6 +43,10 @@ pub(super) const QUIET_FOR: Duration = Duration::from_millis(500);
 /// More than an app without a page needs to show a text it has taken.
 const ANSWERS_AT_ONCE: Duration = Duration::from_millis(150);
 const LONGEST_WAIT: Duration = Duration::from_secs(3);
+/// How often is looked again when a part was made anew at that very moment.
+const MOST_ANEW: usize = 2;
+/// So long the pointer in the picture stays where it has pressed.
+const POINTER_STAYS: Duration = Duration::from_millis(120);
 /// A busy app takes over a second to open a menu.
 pub(super) const MENU_OPENS_WITHIN: Duration = Duration::from_millis(1_500);
 /// How long the app has to show the same before it counts as settled.
@@ -112,7 +118,13 @@ pub struct Hand {
     first: u32,
     /// The parts of the last look, by number.
     pub(super) parts: HashMap<u32, Element>,
+    /// What numbers meant that are gone since.
+    known: Known,
     ear: Ear,
+    /// Something went while the last look was going on.
+    torn: bool,
+    /// What was named in the last look and was not there.
+    dead: HashSet<Element>,
     /// The app draws with Chromium and may still be getting ready.
     starting: bool,
     /// A page of it is drawn only while its window is in sight.
@@ -161,6 +173,10 @@ pub struct Hand {
     pub then_at: Option<Target>,
     /// Is told what the hand is about to do, for a picture of it.
     pub marks: Option<SyncSender<Doing>>,
+    /// Where the pointer in the picture went last, and when it set out.
+    under_way: Cell<Option<((f64, f64), Instant)>>,
+    /// Where it was led for the act that is going on.
+    led_to: Cell<Option<(f64, f64)>>,
     /// Set it from another thread, and neither an act nor the next step of a way starts.
     pub halt: Arc<AtomicBool>,
     /// Whether anything of the act has gone to the app, or is just going. False from the start
@@ -223,7 +239,10 @@ impl Hand {
             next: first,
             first,
             parts: HashMap::new(),
+            known: Known::default(),
             ear: Ear::on(pid),
+            torn: false,
+            dead: HashSet::new(),
             starting,
             needs_sight: starting,
             covered: false,
@@ -248,6 +267,8 @@ impl Hand {
             wary: false,
             then_at: None,
             marks: None,
+            under_way: Cell::new(None),
+            led_to: Cell::new(None),
             halt: Arc::default(),
             sent: Arc::default(),
             ask: None,
@@ -266,6 +287,19 @@ impl Hand {
     /// Reads every window. The menu bar is left out: its first menu names the
     /// person's recent files, and `Act::Menu` reaches the commands by name.
     pub fn look(&mut self) -> Result<Look, Refusal> {
+        let look = self.see()?;
+        self.known.remember(&look);
+        Ok(look)
+    }
+
+    /// The part that is meant, in the look of now: some apps give a part a new number at
+    /// each look, and a number of before then stands for the part in its place.
+    pub fn meant_now(&self, look: &Look, target: &Target) -> Result<Target, Refusal> {
+        self.known.of_now(look, target)
+    }
+
+    /// A look whose numbers nobody is told.
+    pub(super) fn see(&mut self) -> Result<Look, Refusal> {
         let started = Instant::now();
         if self.needs_sight {
             self.come_into_sight();
@@ -273,7 +307,7 @@ impl Hand {
         // Until Chromium is ready it shows a first sketch of the page, answers
         // "done" to a press and drops it.
         while self.starting {
-            let look = self.walk()?;
+            let look = self.walk_whole()?;
             let mut pages = look.parts.iter().filter(|p| p.role == "WebArea").peekable();
             let ready = pages.peek().is_some()
                 && pages.all(|p| ax::offers(&self.parts[&p.id], "AXLanguage"));
@@ -285,7 +319,7 @@ impl Hand {
         }
         // WebKit hands its page over about a second after the first question;
         // until then the window shows its three buttons only.
-        let mut look = self.walk()?;
+        let mut look = self.walk_whole()?;
         if !bare_windows(&look).is_empty() {
             let _ = ask_for_the_page(&self.app);
         }
@@ -304,7 +338,7 @@ impl Hand {
                 self.waited_for.insert(bare);
             } else {
                 sleep(BETWEEN_LOOKS);
-                look = self.walk()?;
+                look = self.walk_whole()?;
             }
         }
         Ok(look)
@@ -336,7 +370,9 @@ impl Hand {
 
     /// Shows where the next act will be, once that is in sight and there is no doubt which.
     fn set_out(&mut self, look: &Look) {
-        let meant = |p: &&Part| match &self.then_at {
+        let then_at = self.then_at.as_ref();
+        let then_at = then_at.and_then(|target| self.meant_now(look, target).ok());
+        let meant = |p: &&Part| match &then_at {
             Some(Target::Id(id)) => p.id == *id,
             Some(Target::Named { name, .. }) => p.name == *name,
             None => false,
@@ -378,7 +414,62 @@ impl Hand {
         self.agreed(there.or_else(drawn))
     }
 
+    /// Sends the pointer in the picture to what the act means, and waits until it is there:
+    /// a person sees where it goes before anything happens. False if there was no need to
+    /// wait. A doubt about the part is left to the act itself.
+    fn lead_there(&self, look: &Look, act: &Act) -> bool {
+        if self.marks.is_none() {
+            return false;
+        }
+        let part = |found: Result<(Part, Element), Refusal>| {
+            let (x, y, w, h) = ax::frame(&found.ok()?.1)?;
+            Some((x + w / 2.0, y + h / 2.0))
+        };
+        let on_screen = |x: f64, y: f64| {
+            let window = foremost_window(self.pid)?;
+            Some((window.frame.x + x, window.frame.y + y))
+        };
+        let at = match act {
+            Act::Press { part: p } => part(self.find(look, p, can_be_pressed)),
+            Act::Write { part: p, .. }
+            | Act::Mark { part: p, .. }
+            | Act::Append { part: p, .. } => part(self.find(look, p, words::takes_text)),
+            Act::Set { part: p, to } => part(self.find_control(look, p, to)),
+            Act::Choose { part: p, .. } => part(self.find(look, p, |p| p.pressable)),
+            Act::MenuOf { part: p, .. } => part(self.find(look, p, |_| true)),
+            Act::Offer { part: p, name } => part(self.find(look, p, |p| p.offers.contains(name))),
+            Act::Drag { part: p, .. } | Act::Scroll { part: p } => part(self.find_any(look, p)),
+            Act::Select { parts } => parts.first().and_then(|p| part(self.find_any(look, p))),
+            Act::PressAt { x, y, .. } | Act::DragAt { x, y, .. } => on_screen(*x, *y),
+            Act::Key { .. } | Act::Menu { .. } => None,
+        };
+        let seen = |at: &(f64, f64)| {
+            let mut windows = peek::windows().into_iter();
+            let there = windows.find(|w| w.seen && w.frame.holds(*at));
+            there.is_some_and(|w| w.owner == self.pid)
+        };
+        // Where nobody can see it, nobody has to wait for it.
+        let Some(at) = at.filter(seen) else {
+            return false;
+        };
+        self.mark_at(Some(at));
+        self.led_to.set(Some(at));
+        let left = self.under_way.get().map_or(Duration::ZERO, |(_, since)| {
+            Duration::from_secs_f64(ARRIVES).saturating_sub(since.elapsed())
+        });
+        sleep(left);
+        !left.is_zero()
+    }
+
     fn mark_at(&self, at: Option<(f64, f64)>) {
+        if at.is_some() && at == self.led_to.get() {
+            return;
+        }
+        if let Some(at) = at
+            && self.under_way.get().is_none_or(|(to, _)| to != at)
+        {
+            self.under_way.set(Some((at, Instant::now())));
+        }
         let pid = self.pid;
         let now = false;
         marks::tell(self.marks.as_ref(), Doing { pid, at, now });
@@ -425,6 +516,20 @@ impl Hand {
         }
     }
 
+    /// A page that draws a list anew while it is read shows a part of it only. So it is read
+    /// again if something went in the middle of it.
+    fn walk_whole(&mut self) -> Result<Look, Refusal> {
+        let mut look = self.walk()?;
+        for _ in 0..MOST_ANEW {
+            if !self.torn {
+                break;
+            }
+            sleep(BETWEEN_LOOKS);
+            look = self.walk()?;
+        }
+        Ok(look)
+    }
+
     fn walk(&mut self) -> Result<Look, Refusal> {
         if !self.borrowing {
             self.give_the_front_back();
@@ -436,6 +541,9 @@ impl Hand {
             self.roots()?.into_iter().rev().map(|w| (w, 0)).collect();
         let mut numbers = HashMap::with_capacity(self.numbers.len());
         self.parts.clear();
+        // Some apps always name a part that is not there. That one tears nothing.
+        let known_dead = std::mem::take(&mut self.dead);
+        self.torn = false;
         while let Some((element, depth)) = waiting.pop() {
             if look.parts.len() >= MOST_PARTS || started.elapsed() > LONGEST_LOOK {
                 look.cut_short = true;
@@ -454,7 +562,13 @@ impl Hand {
                 }
                 Err(AXError::CannotComplete) => return Err(Refusal::Stuck),
                 // Gone between the list and the question.
-                Err(_) => continue,
+                Err(error) => {
+                    if error == AXError::InvalidUIElement {
+                        self.torn |= !known_dead.contains(&element);
+                        self.dead.insert(element);
+                    }
+                    continue;
+                }
             };
             if id == self.next {
                 self.next += 1;
@@ -538,7 +652,19 @@ impl Hand {
     /// Does one act and tells what the app shows differently afterwards.
     pub fn act(&mut self, act: &Act) -> Result<Report, Refusal> {
         self.acted = None;
-        let report = self.act_now(act);
+        let known = self.after.clone().filter(|_| self.wary);
+        let mut report = self.act_now(act);
+        // The app has made the part anew between the look and the act, or was seen half drawn.
+        // Nothing has gone to it, so nothing is done twice.
+        for _ in 0..MOST_ANEW {
+            let missed = matches!(report, Err(Refusal::NoSuchPart | Refusal::Gone { .. }));
+            if !missed || self.sent.load(Ordering::SeqCst) {
+                break;
+            }
+            sleep(BETWEEN_LOOKS);
+            self.after.clone_from(&known);
+            report = self.act_now(act);
+        }
         self.acted = Some(Instant::now());
         self.then_at = None;
         report
@@ -555,7 +681,13 @@ impl Hand {
         // Some apps bring themselves forward when they open a dialog. Nobody
         // can keep them from it, but the person gets the front back at once.
         self.came_forward = false;
-        let before = self.look()?;
+        // A refusal can name its numbers.
+        self.led_to.set(None);
+        let mut before = self.look()?;
+        if self.lead_there(&before, act) {
+            // Meanwhile something may have come up, or the part may be gone.
+            before = self.look()?;
+        }
         let focus = before.parts.iter().rfind(|p| p.focused).map(|p| p.id);
         if let Some(after) = self.after.take().filter(|_| self.wary) {
             let since = difference(&after, &before);
@@ -753,6 +885,9 @@ impl Hand {
         report.took_ms = started.elapsed().as_millis() as u64;
         let meant = meant.filter(|_| !several);
         self.note(act, meant, before, &report, after.as_ref());
+        if let Some(after) = &after {
+            self.known.remember(after);
+        }
         self.after = after;
         Ok(report)
     }
@@ -890,7 +1025,7 @@ impl Hand {
         target: &Target,
         can: impl Fn(&Part) -> bool,
     ) -> Result<(Part, Element), Refusal> {
-        let mut found: Vec<&Part> = match &target.settled(look)? {
+        let mut found: Vec<&Part> = match &self.meant_now(look, target)?.settled(look)? {
             Target::Id(id) => look.parts.iter().filter(|p| p.id == *id).collect(),
             Target::Named { name, role } => {
                 let called = |by: fn(&Part) -> Option<&str>| -> Vec<&Part> {
@@ -1033,6 +1168,9 @@ impl Hand {
     /// Presses the part, or what it lies in: a person clicks the words on a
     /// button and the text in a row.
     pub(super) fn press_here(&mut self, part: &Part, element: &Element) -> Result<(), Refusal> {
+        if part.role == "Group" && ax::is_an_entry_of_qt(element) {
+            return self.click_on(element);
+        }
         let mut here = element.clone();
         for step in 0..=MOST_STEPS_OUT {
             let actions = ax::actions(&here);
@@ -1070,11 +1208,22 @@ impl Hand {
             return self.send(element, "AXPress");
         }
         // Drawn by the app for a pointer alone.
+        self.click_on(element)
+    }
+
+    fn click_on(&mut self, element: &Element) -> Result<(), Refusal> {
+        if ax::is_gone(element) {
+            return Err(Refusal::NoSuchPart);
+        }
         let (x, y, w, h) = ax::frame(element).ok_or(Refusal::CannotPress)?;
         let middle = (x + w / 2.0, y + h / 2.0);
         // Something else of the app may lie over it by now and would take the click.
         let there = ax::lies_at(&self.app, middle).ok_or(Refusal::CannotPress)?;
-        if !lies_in(&there, element) && !lies_in(element, &there) {
+        // An app that makes its parts anew at each question hands over another one in its place.
+        let same = |a: &Element, b: &Element| {
+            ax::is_an_entry_of_qt(a) && ax::is_an_entry_of_qt(b) && ax::frame(a) == ax::frame(b)
+        };
+        if !lies_in(&there, element) && !lies_in(element, &there) && !same(&there, element) {
             return Err(Refusal::CannotPress);
         }
         self.click(middle, 1)
@@ -1135,9 +1284,7 @@ impl Hand {
     pub(super) fn wait_until_gone(&mut self, id: u32) {
         let started = Instant::now();
         while started.elapsed() < MENU_OPENS_WITHIN
-            && self
-                .look()
-                .is_ok_and(|l| l.parts.iter().any(|p| p.id == id))
+            && self.see().is_ok_and(|l| l.parts.iter().any(|p| p.id == id))
         {
             sleep(BETWEEN_LOOKS);
         }
@@ -1150,7 +1297,7 @@ impl Hand {
         loop {
             sleep(BETWEEN_LOOKS);
             let waited = started.elapsed();
-            let Ok(now) = self.look() else {
+            let Ok(now) = self.see() else {
                 if waited < LONGEST_WAIT {
                     continue;
                 }
@@ -1163,10 +1310,12 @@ impl Hand {
             };
             // The old page has left and the new one is not there yet.
             let between = change.new.is_empty() && change.gone.len() > 3 && waited < QUIET_FOR;
-            if !change.is_empty() && !between {
+            let settled = since.elapsed() >= SETTLED_FOR;
+            if !change.is_empty() && !between && (settled || waited >= POINTER_STAYS) {
+                self.led_to.set(None);
                 self.set_out(&now);
             }
-            if !change.is_empty() && !between && since.elapsed() >= SETTLED_FOR {
+            if !change.is_empty() && !between && settled {
                 return (report(Outcome::Changed, change, false), Some(now));
             }
             if change.is_empty() && waited > QUIET_FOR {

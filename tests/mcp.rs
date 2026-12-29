@@ -232,6 +232,75 @@ fn a_way_that_stops_is_learned_anew() {
     assert!(!log.contains("렌치") && !log.contains("줄자"), "{log}");
 }
 
+/// A page that draws its list anew again and again gives its parts new numbers. The ones
+/// told before still mean the same, until the list is another one.
+#[test]
+#[ignore = "needs a Mac's accessibility permission and the built samples"]
+fn a_number_outlives_the_part_drawn_anew() {
+    let room = Room::new("anew");
+    let mut hand = Server::start(&room, &["com.github.Electron"]);
+    let mut app = room.app(&[
+        (
+            "b.textContent = \"Remove \" + t",
+            "b.textContent = \"Remove\"",
+        ),
+        ("more(); draw();", "more(); draw(); setInterval(draw, 250);"),
+    ]);
+    hand.wait_for("Remove all");
+    // The number of the button in the row of a tool.
+    let button_of = |look: &str, tool: &str| -> u64 {
+        let mut lines = look.lines().skip_while(|l| !l.contains(tool));
+        let line = lines.find(|l| l.contains("Button \"Remove\"")).unwrap();
+        line.split_whitespace().next().unwrap().parse().unwrap()
+    };
+    let look = hand.call("look", json!({})).unwrap();
+    println!("{look}");
+    let (drill, saw) = (button_of(&look, "Drill"), button_of(&look, "Saw"));
+    sleep(Duration::from_millis(1_500));
+    let now = hand.call("look", json!({})).unwrap();
+    assert_ne!(button_of(&now, "Saw"), saw, "the page has not drawn anew");
+    // The button can go in the very moment of the press. The hand must not call that done;
+    // whoever asked looks first, and the number still holds.
+    let mut told = hand.call("press", json!({"part": saw})).unwrap();
+    for _ in 0..4 {
+        println!("{told}");
+        let now = hand.call("look", json!({}));
+        let now = now.unwrap_or_else(|e| panic!("{e}; the app itself: {:?}", app.0.try_wait()));
+        if !now.contains("Saw") {
+            break;
+        }
+        assert!(!told.contains("the app shows a change"), "{told}");
+        told = hand.call("press", json!({"part": saw})).unwrap();
+    }
+    sleep(Duration::from_millis(800));
+    // The list is another one now, so nobody guesses which button this was.
+    let refused = hand.call("press", json!({"part": drill})).unwrap_err();
+    println!("{refused}");
+    assert!(refused.contains("Button \"Remove\""), "{refused}");
+    hand.call("press", json!({"part": "Save"})).unwrap();
+    assert_eq!(room.saved(), ["Drill", "Level"]);
+    drop(app);
+}
+
+/// The menu bar is told whole when asked for, and when an entry was guessed wrong.
+#[test]
+#[ignore = "needs a Mac's accessibility permission and the built samples"]
+fn the_menu_bar_is_told_whole() {
+    let room = Room::new("menus");
+    let mut hand = Server::start(&room, &["com.github.Electron"]);
+    let app = room.app(&[]);
+    hand.wait_for("Remove all");
+    let started = Instant::now();
+    let bar = hand.call("menu", json!({"path": []})).unwrap();
+    println!("{bar}\nthe menu bar: {} ms", started.elapsed().as_millis());
+    assert!(bar.lines().count() > 3, "{bar}");
+    let guess = hand.call("menu", json!({"path": ["File", "No such command"]}));
+    let guess = guess.unwrap_err();
+    let first = bar.lines().find(|l| l.starts_with('"')).unwrap();
+    assert!(guess.contains(first), "{guess}");
+    drop(app);
+}
+
 /// A whole plan goes in one call, through a dialog that comes late. It stops, with nothing
 /// pressed after it, as soon as the app does something else than was thought.
 #[test]

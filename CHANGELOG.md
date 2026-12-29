@@ -2,6 +2,20 @@
 
 Versions are 0.0.x for now: any of them may change the interface.
 
+## 0.0.10 (2026-12-29)
+
+- A press comes when the drawn pointer is there, at a pace an eye can follow, and the ripple stays where the press was. Before, the press
+  could come first. The hand looks once more on arrival, so that what came up meanwhile is seen. Eight acts that took 3.2 to 3.8 s take
+  about 4.9 s now; where the pointer cannot be seen, or with `--no-marks`, nobody waits.
+- A number told by a look still finds its part after the app has made the part anew, if what held it is there and reads the same
+  throughout. If not, it is refused and the answer tells what it was (`Refusal::Gone`). Apps made with Qt give new numbers at each look.
+- An entry of a list in a Qt app is picked with the pointer: it answers "done" to a press and does nothing.
+- A page that draws itself anew while it is read is read again, so that half a list is not told as the whole.
+- `menu` with an empty path tells the whole menu bar, and so does a wrong entry. In a menu that a page draws, a command is found without
+  its key: "Estimate" for "Estimate T".
+- Compared with 0.0.9 on 20 known tasks in 4 apps, once each: both did all 20, and no difference in time, calls or cost was shown for
+  certain. 8 answers were refusals instead of 19. Some of these repairs were made for these very tasks, so this says little about others.
+
 ## 0.0.9 (2026-12-28)
 
 - Several `acts` in one call can go on through a dialog: `then` names a text the act is to bring, and the next one waits for it. If

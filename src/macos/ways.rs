@@ -116,7 +116,7 @@ impl Hand {
         let from = keep.from.unwrap_or(known);
         let first = from.checked_sub(self.forgotten + 1);
         let first = first.ok_or(Stop::NoSuchStep { step: from })?;
-        let look = self.look().map_err(|r| refused(0, &r))?;
+        let look = self.see().map_err(|r| refused(0, &r))?;
         let mut proof = Vec::new();
         for target in &keep.shows {
             let part = way::meant(&look, target).ok_or_else(|| Stop::ProofNotThere {
@@ -250,7 +250,7 @@ impl Hand {
     fn patient_look(&mut self, n: usize) -> Result<Look, Stop> {
         let started = Instant::now();
         loop {
-            match self.look() {
+            match self.see() {
                 Err(Refusal::Stuck) if started.elapsed() < COMES_WITHIN => sleep(BETWEEN_LOOKS),
                 look => return look.map_err(|r| refused(n, &r)),
             }

@@ -4,7 +4,8 @@
 //! covers them too.
 //!
 //! They are drawn by a second process of this program. It gets one line for each act
-//! and is not waited for: the work goes on at its own speed, also if this one ends.
+//! and never answers, so the work goes on also if this one ends. The hand knows how long the
+//! pointer is under way and presses when it is there.
 
 use std::{
     io::{BufRead, BufReader, Write},
