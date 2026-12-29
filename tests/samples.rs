@@ -137,7 +137,7 @@ impl Sample {
 
 type Task = (&'static str, fn(&mut Sample) -> Result<bool, Refusal>);
 
-const TASKS: [Task; 19] = [
+const TASKS: [Task; 20] = [
     ("add an entry in Korean", |s| {
         s.write("Name", "망치 세트")?;
         s.press("Add")?;
@@ -318,6 +318,25 @@ const TASKS: [Task; 19] = [
                 && (is(s, "volume", 7.0) && is(s, "amount", 5.0)))
         },
     ),
+    ("the parts of a date are set, each in its own box", |s| {
+        if s.name == "swiftui" {
+            return Ok(true);
+        }
+        // Their names and their order go by the language, so what they hold tells them.
+        let holds = |s: &mut Sample, value: &str| {
+            let look = s.hand.look()?;
+            let mut boxes = look.parts.iter().filter(|p| p.role == "Incrementor");
+            let found = boxes.find(|p| p.value.as_deref() == Some(value) && p.name != "Amount");
+            found.map(|p| Target::Id(p.id)).ok_or(Refusal::NoSuchPart)
+        };
+        let mut right = true;
+        for (from, to) in [("3", "28"), ("2027", "2031"), ("9", "11")] {
+            let part = holds(s, from)?;
+            let to = to.into();
+            right &= s.hand.act(&Act::Set { part, to })?.asked == Asked::So;
+        }
+        Ok(right && s.truth("when").as_str() == Some("2031-05-28T11:00"))
+    }),
     ("a box is set and read anew", |s| {
         let mut set = |to: &str| {
             s.hand.act(&Act::Set {

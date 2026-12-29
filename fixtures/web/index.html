@@ -13,12 +13,12 @@
 <span role="switch" aria-checked="false" aria-label="Stubborn" id="stubborn" tabindex="0">( )</span></p>
 <canvas id="map" width="60" height="60" style="position:fixed;right:0;top:0;background:#ccc"></canvas>
 <div id="feed" style="height:60px;overflow:auto"></div>
-<label>Volume <input type="range" id="volume" min="0" max="10" value="3"></label> <label>Amount <input type="number" id="amount" value="2"></label>
+<label>Volume <input type="range" id="volume" min="0" max="10" value="3"></label> <label>Amount <input type="number" id="amount" value="2"></label> <label>When <input type="datetime-local" id="when" value="2027-05-03T09:00"></label>
 <ul id="list"></ul><p id="note" role="status"></p>
 <dialog id="sure"><p>Remove every tool?</p><button id="cancel">Cancel</button><button id="yes">Remove</button></dialog>
 <script>
 const $ = (id) => document.getElementById(id);
-const state = { tools: ["Drill", "Saw", "Level"], kind: "Hand tool", shared: false, count: 0, saved: null, map: 0, most: "5", quiet: true, stubborn: false, trusted: [], feed: 0, volume: "3", amount: "2" };
+const state = { tools: ["Drill", "Saw", "Level"], kind: "Hand tool", shared: false, count: 0, saved: null, map: 0, most: "5", quiet: true, stubborn: false, trusted: [], feed: 0, volume: "3", amount: "2", when: "2027-05-03T09:00" };
 const tell = () => (window.report ?? ((state) => __TAURI__.core.invoke("report", { state })))(JSON.stringify(state));
 function draw() {
   $("list").replaceChildren(...state.tools.filter((t) => t.includes($("find").value)).map((t) => {
@@ -55,6 +55,7 @@ $("save").onclick = () => { state.saved = [...state.tools]; $("note").textConten
 const more = () => { for (let i = 0; i < 9; i++) { const p = document.createElement("p"); p.textContent = "Entry " + ++state.feed; $("feed").append(p); } };
 $("feed").onscroll = () => { if (state.feed < 18 && $("feed").scrollTop + 70 > $("feed").scrollHeight) { more(); tell(); } };
 $("volume").oninput = () => { state.volume = $("volume").value; tell(); };
+$("when").oninput = () => { state.when = $("when").value; tell(); };
 $("amount").oninput = () => { state.amount = $("amount").value; tell(); };
 more(); draw();
 </script>

@@ -90,6 +90,20 @@ pub fn write_by_keys(pid: i32, element: &Element, text: &str) -> Result<(), Refu
     }
 }
 
+/// Types digits into a box that drops what it held at the first of them.
+pub fn type_over(pid: i32, element: &Element, digits: &str) -> Result<(), Refusal> {
+    give_focus(element);
+    sleep(BETWEEN_LOOKS);
+    if !has_focus(element) || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(Refusal::NotTaken { now: now(element) });
+    }
+    // It takes one digit from a key, whatever else the key carries.
+    for at in 0..digits.len() {
+        keys::type_text(pid, &digits[at..=at])?;
+    }
+    Ok(())
+}
+
 /// Marks the first place where the text holds these words.
 pub fn mark(part: &Part, element: &Element, words: &str) -> Result<(), Refusal> {
     may_write(part, element)?;

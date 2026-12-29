@@ -82,6 +82,19 @@ impl Hand {
         self.sent(ax::set_date(element, goal))
     }
 
+    fn type_number(&mut self, element: &Element, to: &str) -> Result<(), Refusal> {
+        self.last_word()?;
+        // The year, the month and the like, each a box of its own in a field of a page.
+        // Nothing can be marked in them, and what is typed takes the place of what was there.
+        let holder = |of: &Element| ax::around(of);
+        let holders = std::iter::successors(holder(element), |(outer, _)| holder(outer));
+        let of_a_date = holders.take(3).any(|(_, role)| role.starts_with("Date"));
+        if !of_a_date {
+            return words::write_by_keys(self.pid, element, to);
+        }
+        words::type_over(self.pid, element, to)
+    }
+
     pub(super) fn scroll_to(&mut self, part: &Element) -> Result<(), Refusal> {
         if ax::actions(part).iter().any(|a| a == "AXScrollToVisible") {
             self.last_word()?;
@@ -132,6 +145,14 @@ impl Hand {
         if wait_until(|| same_number(&now(), to)) {
             return Ok(());
         }
+        // By hand it is typed. A step of Qt is a tenth of all it could hold, which made
+        // 214748395 of 30, so steps come last.
+        if !slider {
+            let _ = self.awake(|hand| hand.type_number(element, to.trim()));
+            if wait_until(|| same_number(&now(), to)) {
+                return Ok(());
+            }
+        }
         for _ in 0..MOST_STEPS {
             let before = now();
             let Ok(at) = before.trim().parse::<f64>() else {
@@ -151,6 +172,14 @@ impl Hand {
             }
             let left = now().trim().parse::<f64>().map(|n| (goal - n).abs());
             if left.is_ok_and(|left| left >= (goal - at).abs()) {
+                // What nobody has asked for does not stay.
+                let back = match step {
+                    "AXIncrement" => "AXDecrement",
+                    _ => "AXIncrement",
+                };
+                if self.send(element, back).is_ok() {
+                    wait_until(|| now() == before);
+                }
                 break;
             }
         }
