@@ -169,6 +169,8 @@ pub struct Hand {
     pub marks: Option<SyncSender<Doing>>,
     /// Where the pointer in the picture went last, and when it set out.
     under_way: Cell<Option<((f64, f64), Instant)>>,
+    /// Where it was led for the act that is going on.
+    led_to: Cell<Option<(f64, f64)>>,
     /// Set it from another thread, and neither an act nor the next step of a way starts.
     pub halt: Arc<AtomicBool>,
     /// Whether anything of the act has gone to the app, or is just going. False from the start
@@ -258,6 +260,7 @@ impl Hand {
             then_at: None,
             marks: None,
             under_way: Cell::new(None),
+            led_to: Cell::new(None),
             halt: Arc::default(),
             sent: Arc::default(),
             ask: None,
@@ -442,6 +445,7 @@ impl Hand {
             return false;
         };
         self.mark_at(Some(at));
+        self.led_to.set(Some(at));
         let left = self.under_way.get().map_or(Duration::ZERO, |(_, since)| {
             Duration::from_secs_f64(ARRIVES).saturating_sub(since.elapsed())
         });
@@ -450,6 +454,9 @@ impl Hand {
     }
 
     fn mark_at(&self, at: Option<(f64, f64)>) {
+        if at.is_some() && at == self.led_to.get() {
+            return;
+        }
         if let Some(at) = at
             && self.under_way.get().is_none_or(|(to, _)| to != at)
         {
@@ -632,6 +639,7 @@ impl Hand {
         // can keep them from it, but the person gets the front back at once.
         self.came_forward = false;
         // A refusal can name its numbers.
+        self.led_to.set(None);
         let mut before = self.look()?;
         if self.lead_there(&before, act) {
             // Meanwhile something may have come up, or the part may be gone.
@@ -1257,6 +1265,7 @@ impl Hand {
             // The old page has left and the new one is not there yet.
             let between = change.new.is_empty() && change.gone.len() > 3 && waited < QUIET_FOR;
             if !change.is_empty() && !between && waited >= POINTER_STAYS {
+                self.led_to.set(None);
                 self.set_out(&now);
             }
             if !change.is_empty() && !between && since.elapsed() >= SETTLED_FOR {
