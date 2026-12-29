@@ -239,7 +239,7 @@ fn a_way_that_stops_is_learned_anew() {
 fn a_number_outlives_the_part_drawn_anew() {
     let room = Room::new("anew");
     let mut hand = Server::start(&room, &["com.github.Electron"]);
-    let app = room.app(&[
+    let mut app = room.app(&[
         (
             "b.textContent = \"Remove \" + t",
             "b.textContent = \"Remove\"",
@@ -259,8 +259,19 @@ fn a_number_outlives_the_part_drawn_anew() {
     sleep(Duration::from_millis(1_500));
     let now = hand.call("look", json!({})).unwrap();
     assert_ne!(button_of(&now, "Saw"), saw, "the page has not drawn anew");
-    let told = hand.call("press", json!({"part": saw})).unwrap();
-    println!("{told}");
+    // The button can go in the very moment of the press. The hand must not call that done;
+    // whoever asked looks first, and the number still holds.
+    let mut told = hand.call("press", json!({"part": saw})).unwrap();
+    for _ in 0..4 {
+        println!("{told}");
+        let now = hand.call("look", json!({}));
+        let now = now.unwrap_or_else(|e| panic!("{e}; the app itself: {:?}", app.0.try_wait()));
+        if !now.contains("Saw") {
+            break;
+        }
+        assert!(!told.contains("the app shows a change"), "{told}");
+        told = hand.call("press", json!({"part": saw})).unwrap();
+    }
     sleep(Duration::from_millis(800));
     // The list is another one now, so nobody guesses which button this was.
     let refused = hand.call("press", json!({"part": drill})).unwrap_err();

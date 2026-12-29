@@ -43,7 +43,7 @@ pub(super) const QUIET_FOR: Duration = Duration::from_millis(500);
 /// More than an app without a page needs to show a text it has taken.
 const ANSWERS_AT_ONCE: Duration = Duration::from_millis(150);
 const LONGEST_WAIT: Duration = Duration::from_secs(3);
-/// How often an act looks again for a part that was made anew under it.
+/// How often is looked again when a part was made anew at that very moment.
 const MOST_ANEW: usize = 2;
 /// So long the pointer in the picture stays where it has pressed.
 const POINTER_STAYS: Duration = Duration::from_millis(120);
@@ -121,6 +121,10 @@ pub struct Hand {
     /// What numbers meant that are gone since.
     known: Known,
     ear: Ear,
+    /// Something went while the last look was going on.
+    torn: bool,
+    /// What was named in the last look and was not there.
+    dead: HashSet<Element>,
     /// The app draws with Chromium and may still be getting ready.
     starting: bool,
     /// A page of it is drawn only while its window is in sight.
@@ -237,6 +241,8 @@ impl Hand {
             parts: HashMap::new(),
             known: Known::default(),
             ear: Ear::on(pid),
+            torn: false,
+            dead: HashSet::new(),
             starting,
             needs_sight: starting,
             covered: false,
@@ -301,7 +307,7 @@ impl Hand {
         // Until Chromium is ready it shows a first sketch of the page, answers
         // "done" to a press and drops it.
         while self.starting {
-            let look = self.walk()?;
+            let look = self.walk_whole()?;
             let mut pages = look.parts.iter().filter(|p| p.role == "WebArea").peekable();
             let ready = pages.peek().is_some()
                 && pages.all(|p| ax::offers(&self.parts[&p.id], "AXLanguage"));
@@ -313,7 +319,7 @@ impl Hand {
         }
         // WebKit hands its page over about a second after the first question;
         // until then the window shows its three buttons only.
-        let mut look = self.walk()?;
+        let mut look = self.walk_whole()?;
         if !bare_windows(&look).is_empty() {
             let _ = ask_for_the_page(&self.app);
         }
@@ -332,7 +338,7 @@ impl Hand {
                 self.waited_for.insert(bare);
             } else {
                 sleep(BETWEEN_LOOKS);
-                look = self.walk()?;
+                look = self.walk_whole()?;
             }
         }
         Ok(look)
@@ -510,6 +516,20 @@ impl Hand {
         }
     }
 
+    /// A page that draws a list anew while it is read shows a part of it only. So it is read
+    /// again if something went in the middle of it.
+    fn walk_whole(&mut self) -> Result<Look, Refusal> {
+        let mut look = self.walk()?;
+        for _ in 0..MOST_ANEW {
+            if !self.torn {
+                break;
+            }
+            sleep(BETWEEN_LOOKS);
+            look = self.walk()?;
+        }
+        Ok(look)
+    }
+
     fn walk(&mut self) -> Result<Look, Refusal> {
         if !self.borrowing {
             self.give_the_front_back();
@@ -521,6 +541,9 @@ impl Hand {
             self.roots()?.into_iter().rev().map(|w| (w, 0)).collect();
         let mut numbers = HashMap::with_capacity(self.numbers.len());
         self.parts.clear();
+        // Some apps always name a part that is not there. That one tears nothing.
+        let known_dead = std::mem::take(&mut self.dead);
+        self.torn = false;
         while let Some((element, depth)) = waiting.pop() {
             if look.parts.len() >= MOST_PARTS || started.elapsed() > LONGEST_LOOK {
                 look.cut_short = true;
@@ -539,7 +562,13 @@ impl Hand {
                 }
                 Err(AXError::CannotComplete) => return Err(Refusal::Stuck),
                 // Gone between the list and the question.
-                Err(_) => continue,
+                Err(error) => {
+                    if error == AXError::InvalidUIElement {
+                        self.torn |= !known_dead.contains(&element);
+                        self.dead.insert(element);
+                    }
+                    continue;
+                }
             };
             if id == self.next {
                 self.next += 1;
