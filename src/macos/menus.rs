@@ -255,7 +255,7 @@ impl Hand {
         let Some(window) = self.worked_window() else {
             return Ok(());
         };
-        let elsewhere = || ax::is_main(&self.app, window) == Some(false);
+        let elsewhere = || ax::is_key(&self.app, window) == Some(false);
         if !elsewhere() {
             return Ok(());
         }

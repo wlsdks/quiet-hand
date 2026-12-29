@@ -960,9 +960,12 @@ impl Hand {
     }
 
     /// The one that was worked in last, as long as nothing has come before the others since.
+    /// None if it is the foremost one, which gets keys and commands anyway. Not every app
+    /// tells that of a dialog.
     pub(super) fn worked_window(&self) -> Option<&Element> {
         let (window, foremost) = self.worked.as_ref()?;
-        (foremost_window(self.pid)?.number == *foremost).then_some(window)
+        let behind = self.number_of(window) != Some(*foremost as isize);
+        (behind && foremost_window(self.pid)?.number == *foremost).then_some(window)
     }
 
     /// Keys and the commands of the menu bar go to the key window, whichever that is. So the
@@ -973,7 +976,7 @@ impl Hand {
         let Some(window) = self.worked_window().filter(|_| to_the_key_one) else {
             return;
         };
-        if ax::is_main(&self.app, window) != Some(false) || self.in_front() {
+        if ax::is_key(&self.app, window) != Some(false) || self.in_front() {
             return;
         }
         self.goes_to = self.number_of(window);
@@ -1013,7 +1016,7 @@ impl Hand {
             Some(part) => window_around(part).zip(foremost),
             // A command can bring another window, and that is the one meant from there on.
             None => self.worked.take().filter(|(window, before)| {
-                foremost == Some(*before) && ax::is_main(&self.app, window) != Some(false)
+                foremost == Some(*before) && ax::is_key(&self.app, window) != Some(false)
             }),
         };
     }

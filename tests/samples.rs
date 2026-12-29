@@ -506,6 +506,15 @@ fn a_command_goes_to_the_paper_that_was_worked_in() {
     sample.write("Text of Below", "hello again").unwrap();
     sample.hand.act(&Act::Key { key: Key::Escape }).unwrap();
     assert_eq!(save(&mut sample), [3, 2, 102]);
+    // After a while the app is told anew which window is the key one.
+    let path = vec!["Window".into(), "Small".into()];
+    sample.hand.act(&Act::Menu { path }).unwrap();
+    sample.write("Text of Small", "hello").unwrap();
+    for times in 1..=2 {
+        sample.hand.act(&Act::Key { key: Key::Escape }).unwrap();
+        assert_eq!(sample.truth("Small"), 100 * times);
+        sleep(Duration::from_secs(4));
+    }
 }
 
 /// A page stands still in a minimised window. What an act did there is not known, and is not
