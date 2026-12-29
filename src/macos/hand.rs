@@ -19,6 +19,7 @@ use super::{
     heard::{Ear, Heard},
     keys,
     marks::{self, Doing},
+    overlay::ARRIVES,
     peek,
     picture::foremost_window,
     reach, words,
@@ -42,6 +43,8 @@ pub(super) const QUIET_FOR: Duration = Duration::from_millis(500);
 /// More than an app without a page needs to show a text it has taken.
 const ANSWERS_AT_ONCE: Duration = Duration::from_millis(150);
 const LONGEST_WAIT: Duration = Duration::from_secs(3);
+/// So long the pointer in the picture stays where it has pressed.
+const POINTER_STAYS: Duration = Duration::from_millis(120);
 /// A busy app takes over a second to open a menu.
 pub(super) const MENU_OPENS_WITHIN: Duration = Duration::from_millis(1_500);
 /// How long the app has to show the same before it counts as settled.
@@ -164,6 +167,8 @@ pub struct Hand {
     pub then_at: Option<Target>,
     /// Is told what the hand is about to do, for a picture of it.
     pub marks: Option<SyncSender<Doing>>,
+    /// Where the pointer in the picture went last, and when it set out.
+    under_way: Cell<Option<((f64, f64), Instant)>>,
     /// Set it from another thread, and neither an act nor the next step of a way starts.
     pub halt: Arc<AtomicBool>,
     /// Whether anything of the act has gone to the app, or is just going. False from the start
@@ -252,6 +257,7 @@ impl Hand {
             wary: false,
             then_at: None,
             marks: None,
+            under_way: Cell::new(None),
             halt: Arc::default(),
             sent: Arc::default(),
             ask: None,
@@ -397,7 +403,58 @@ impl Hand {
         self.agreed(there.or_else(drawn))
     }
 
+    /// Sends the pointer in the picture to what the act means, and waits until it is there:
+    /// a person sees where it goes before anything happens. False if there was no need to
+    /// wait. A doubt about the part is left to the act itself.
+    fn lead_there(&self, look: &Look, act: &Act) -> bool {
+        if self.marks.is_none() {
+            return false;
+        }
+        let part = |found: Result<(Part, Element), Refusal>| {
+            let (x, y, w, h) = ax::frame(&found.ok()?.1)?;
+            Some((x + w / 2.0, y + h / 2.0))
+        };
+        let on_screen = |x: f64, y: f64| {
+            let window = foremost_window(self.pid)?;
+            Some((window.frame.x + x, window.frame.y + y))
+        };
+        let at = match act {
+            Act::Press { part: p } => part(self.find(look, p, can_be_pressed)),
+            Act::Write { part: p, .. }
+            | Act::Mark { part: p, .. }
+            | Act::Append { part: p, .. } => part(self.find(look, p, words::takes_text)),
+            Act::Set { part: p, to } => part(self.find_control(look, p, to)),
+            Act::Choose { part: p, .. } => part(self.find(look, p, |p| p.pressable)),
+            Act::MenuOf { part: p, .. } => part(self.find(look, p, |_| true)),
+            Act::Offer { part: p, name } => part(self.find(look, p, |p| p.offers.contains(name))),
+            Act::Drag { part: p, .. } | Act::Scroll { part: p } => part(self.find_any(look, p)),
+            Act::Select { parts } => parts.first().and_then(|p| part(self.find_any(look, p))),
+            Act::PressAt { x, y, .. } | Act::DragAt { x, y, .. } => on_screen(*x, *y),
+            Act::Key { .. } | Act::Menu { .. } => None,
+        };
+        let seen = |at: &(f64, f64)| {
+            let mut windows = peek::windows().into_iter();
+            let there = windows.find(|w| w.seen && w.frame.holds(*at));
+            there.is_some_and(|w| w.owner == self.pid)
+        };
+        // Where nobody can see it, nobody has to wait for it.
+        let Some(at) = at.filter(seen) else {
+            return false;
+        };
+        self.mark_at(Some(at));
+        let left = self.under_way.get().map_or(Duration::ZERO, |(_, since)| {
+            Duration::from_secs_f64(ARRIVES).saturating_sub(since.elapsed())
+        });
+        sleep(left);
+        !left.is_zero()
+    }
+
     fn mark_at(&self, at: Option<(f64, f64)>) {
+        if let Some(at) = at
+            && self.under_way.get().is_none_or(|(to, _)| to != at)
+        {
+            self.under_way.set(Some((at, Instant::now())));
+        }
         let pid = self.pid;
         let now = false;
         marks::tell(self.marks.as_ref(), Doing { pid, at, now });
@@ -575,7 +632,11 @@ impl Hand {
         // can keep them from it, but the person gets the front back at once.
         self.came_forward = false;
         // A refusal can name its numbers.
-        let before = self.look()?;
+        let mut before = self.look()?;
+        if self.lead_there(&before, act) {
+            // Meanwhile something may have come up, or the part may be gone.
+            before = self.look()?;
+        }
         let focus = before.parts.iter().rfind(|p| p.focused).map(|p| p.id);
         if let Some(after) = self.after.take().filter(|_| self.wary) {
             let since = difference(&after, &before);
@@ -1195,7 +1256,7 @@ impl Hand {
             };
             // The old page has left and the new one is not there yet.
             let between = change.new.is_empty() && change.gone.len() > 3 && waited < QUIET_FOR;
-            if !change.is_empty() && !between {
+            if !change.is_empty() && !between && waited >= POINTER_STAYS {
                 self.set_out(&now);
             }
             if !change.is_empty() && !between && since.elapsed() >= SETTLED_FOR {

@@ -721,24 +721,49 @@ fn a_native_list_is_scrolled() {
     );
 }
 
-/// The mark is told right before the act, so a stop that comes with it is the latest there is.
+/// Whoever watches sees where the pointer goes before anything is pressed there. A second
+/// press on the same part has no way to go and does not wait.
+#[test]
+#[ignore = "needs a Mac's accessibility permission and the built samples"]
+fn the_pointer_is_there_before_the_press() {
+    // Where other windows cover it nobody waits, so it has to be one that is in sight.
+    let mut sample = Sample::start("electron");
+    let (marks, told) = sync_channel(64);
+    sample.hand.marks = Some(marks);
+    let times = spawn(move || {
+        let told = told.into_iter();
+        told.map(|doing| (doing.now, Instant::now()))
+            .collect::<Vec<_>>()
+    });
+    for _ in 0..2 {
+        sample.press("Save").unwrap();
+    }
+    sample.hand.marks = None;
+    let times = times.join().unwrap();
+    let ways: Vec<Duration> = times
+        .chunk_by(|(pressed, _), _| !pressed)
+        .map(|act| act[act.len() - 1].1 - act[0].1)
+        .collect();
+    println!("from setting out to the press: {ways:?}");
+    assert_eq!(ways.len(), 2);
+    assert!(ways[0] >= Duration::from_millis(290), "{ways:?}");
+    assert!(ways[1] < Duration::from_millis(200), "{ways:?}");
+}
+
+/// The person is asked right before the act, so a stop that comes with their answer is the
+/// latest there is.
 #[test]
 #[ignore = "needs a Mac's accessibility permission and the built samples"]
 fn a_stop_while_the_part_is_looked_for() {
     let mut sample = Sample::start("late");
-    let (marks, told) = sync_channel(0);
     let halt = Arc::clone(&sample.hand.halt);
-    sample.hand.marks = Some(marks);
-    let stops = spawn(move || {
-        told.recv().expect("a mark");
+    sample.hand.ask = Some(Box::new(move |_| {
         halt.store(true, Ordering::SeqCst);
-        while told.recv().is_ok() {}
-    });
+        true
+    }));
     assert_eq!(sample.press("Send").err(), Some(Refusal::CalledOff));
     assert!(!sample.hand.sent.load(Ordering::SeqCst));
     assert_eq!(sample.truth("sent"), 0);
-    sample.hand.marks = None;
-    stops.join().unwrap();
 }
 
 fn keep(goal: &str, steps: &[usize], shows: &[Target], blanks: &BTreeMap<String, String>) -> Keep {
