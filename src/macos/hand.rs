@@ -583,12 +583,51 @@ impl Hand {
             self.parts.insert(id, element);
             look.parts.push(part);
         }
+        self.add_open_cell(&mut look, &mut numbers);
         self.numbers = numbers;
         HIGHEST.fetch_max(self.next - 1, Ordering::Relaxed);
         self.doubt(&mut look, first_new);
         look.covered = self.covered;
         look.took_ms = started.elapsed().as_millis() as u64;
         Ok(look)
+    }
+
+    /// The field that a table of Qt opens over a cell is no child of the table. Only the
+    /// focus tells of it.
+    fn add_open_cell(&mut self, look: &mut Look, numbers: &mut HashMap<Element, u32>) {
+        if look.parts.iter().any(|p| p.focused && words::takes_text(p)) {
+            return;
+        }
+        let element = |of: &Element, name: &'static str| {
+            ax::value(of, name).ok().and_then(|v| ax::element(&v))
+        };
+        let Some(field) = element(&self.app, "AXFocusedUIElement") else {
+            return;
+        };
+        if numbers.contains_key(&field) {
+            return;
+        }
+        let holder = element(&field, "AXParent").and_then(|p| numbers.get(&p).copied());
+        let Some(at) = look.parts.iter().position(|p| Some(p.id) == holder) else {
+            return;
+        };
+        let depth = look.parts[at].depth;
+        let id = *self.numbers.get(&field).unwrap_or(&self.next);
+        let Ok((mut part, _)) = self.read(&field, id, depth + 1) else {
+            return;
+        };
+        if !words::takes_text(&part) {
+            return;
+        }
+        if id == self.next {
+            self.next += 1;
+        }
+        part.focused = true;
+        let inside = look.parts[at + 1..].iter().take_while(|p| p.depth > depth);
+        let end = at + 1 + inside.count();
+        numbers.insert(field.clone(), id);
+        self.parts.insert(id, field);
+        look.parts.insert(end, part);
     }
 
     /// Takes away the state of a switch that is there for the keyboard only.
@@ -700,7 +739,10 @@ impl Hand {
             }
         }
         self.shows_a_page = before.parts.iter().any(|p| p.role == "WebArea");
-        if (self.needs_sight || self.shows_a_page) && !self.in_front() {
+        // A cell that is open for writing shuts as soon as the app goes to rest.
+        let opens_a_cell = matches!(act, Act::PressAt { twice: true, .. });
+        let stays = self.needs_sight || self.shows_a_page || opens_a_cell;
+        if (stays || self.staying.is_some()) && !self.in_front() {
             match &mut self.staying {
                 Some(awake) => awake.again(self.menu_was_open, self.persons_app.as_ref()),
                 none => *none = Awake::new(self.pid, self.persons_app.as_ref()),
