@@ -167,6 +167,15 @@ pub fn lies_at(app: &AXUIElement, at: (f64, f64)) -> Option<Element> {
     (error == AXError::Success).then(|| unsafe { CFRetained::from_raw(found) })
 }
 
+/// An entry of a list in an app made with Qt. It says it can be pressed, answers "done" and
+/// does nothing; only the pointer picks it. Told from other groups by what Qt alone gives a
+/// group: the line its caret is in.
+pub fn is_an_entry_of_qt(element: &AXUIElement) -> bool {
+    role(element) == "Group"
+        && value(element, "AXInsertionPointLineNumber").is_ok()
+        && value(element, "AXChildren").map_or(true, |c| elements(&c).is_empty())
+}
+
 /// The words that are marked.
 pub fn marked(element: &AXUIElement) -> Option<String> {
     value(element, "AXSelectedText").ok().and_then(|v| text(&v))

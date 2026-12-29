@@ -232,6 +232,92 @@ fn a_way_that_stops_is_learned_anew() {
     assert!(!log.contains("렌치") && !log.contains("줄자"), "{log}");
 }
 
+/// A page that draws its list anew again and again gives its parts new numbers. The ones
+/// told before still mean the same, until the list is another one.
+#[test]
+#[ignore = "needs a Mac's accessibility permission and the built samples"]
+fn a_number_outlives_the_part_drawn_anew() {
+    let room = Room::new("anew");
+    let mut hand = Server::start(&room, &["com.github.Electron"]);
+    let app = room.app(&[
+        (
+            "b.textContent = \"Remove \" + t",
+            "b.textContent = \"Remove\"",
+        ),
+        ("more(); draw();", "more(); draw(); setInterval(draw, 700);"),
+    ]);
+    hand.wait_for("Remove all");
+    // The number of the button in the row of a tool.
+    let button_of = |look: &str, tool: &str| -> u64 {
+        let mut lines = look.lines().skip_while(|l| !l.contains(tool));
+        let line = lines.find(|l| l.contains("Button \"Remove\"")).unwrap();
+        line.split_whitespace().next().unwrap().parse().unwrap()
+    };
+    let look = hand.call("look", json!({})).unwrap();
+    println!("{look}");
+    let (drill, saw) = (button_of(&look, "Drill"), button_of(&look, "Saw"));
+    sleep(Duration::from_millis(1_500));
+    let now = hand.call("look", json!({})).unwrap();
+    assert_ne!(button_of(&now, "Saw"), saw, "the page has not drawn anew");
+    let told = hand.call("press", json!({"part": saw})).unwrap();
+    println!("{told}");
+    sleep(Duration::from_millis(800));
+    // The list is another one now, so nobody guesses which button this was.
+    let refused = hand.call("press", json!({"part": drill})).unwrap_err();
+    println!("{refused}");
+    assert!(refused.contains("Button \"Remove\""), "{refused}");
+    hand.call("press", json!({"part": "Save"})).unwrap();
+    assert_eq!(room.saved(), ["Drill", "Level"]);
+    drop(app);
+}
+
+/// The tool itself compares what the task was to bring, and tells the menu bar whole.
+#[test]
+#[ignore = "needs a Mac's accessibility permission and the built samples"]
+fn a_goal_is_compared_and_the_menu_bar_told_whole() {
+    let room = Room::new("goal");
+    let mut hand = Server::start(&room, &["com.github.Electron"]);
+    let app = room.app(&[]);
+    hand.wait_for("Remove all");
+    let acts = |goal: Value| {
+        json!({"goal": goal, "acts": [
+            {"act": "press", "part": "Remove Saw"}, {"act": "press", "part": "Save"}]})
+    };
+    let told = hand
+        .call(
+            "acts",
+            acts(json!({"shows": ["Saved 2"], "gone": ["Remove Saw"]})),
+        )
+        .unwrap();
+    println!("{told}");
+    assert!(
+        told.contains("goal reached: the app shows it as you said"),
+        "{told}"
+    );
+    assert_eq!(room.saved().len(), 2);
+
+    // Not reached is told as that, though each act went well.
+    let more = json!({"goal": {"shows": ["Saved 9"], "gone": ["Remove Drill"]},
+        "acts": [{"act": "press", "part": "Save"}]});
+    let told = hand.call("acts", more).unwrap();
+    println!("{told}");
+    assert!(told.contains("GOAL NOT REACHED"), "{told}");
+    assert!(
+        told.contains("Saved 9") && told.contains("Remove Drill"),
+        "{told}"
+    );
+
+    let started = Instant::now();
+    let bar = hand.call("menu", json!({"path": []})).unwrap();
+    println!("{bar}\nthe menu bar: {} ms", started.elapsed().as_millis());
+    assert!(bar.lines().count() > 3, "{bar}");
+    let guess = hand.call("menu", json!({"path": ["File", "No such command"]}));
+    let guess = guess.unwrap_err();
+    let first = bar.lines().find(|l| l.starts_with('"')).unwrap();
+    assert!(guess.contains(first), "{guess}");
+    drop(app);
+}
+
 /// A whole plan goes in one call, through a dialog that comes late. It stops, with nothing
 /// pressed after it, as soon as the app does something else than was thought.
 #[test]

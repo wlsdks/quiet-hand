@@ -499,7 +499,6 @@ impl Overlay {
         self.left = Instant::now();
         at_once(|| {
             self.pointer.setPosition(to);
-            self.ripple.setPosition(to);
             self.pointer.setOpacity(1.0);
         });
         if self.still {
@@ -523,15 +522,20 @@ impl Overlay {
             return;
         }
         self.shine();
-        if self.at.is_none() {
+        let Some(at) = self.at else {
             return;
-        }
+        };
+        // Not when the pointer sets out: the ripple of the press before still spreads then,
+        // and would go along with it.
+        at_once(|| self.ripple.setPosition(at));
         let wait = (ARRIVES - self.left.elapsed().as_secs_f64()).max(0.0);
         let scale = ns_string!("transform.scale");
         through(&self.pointer, scale, &[1.0, 0.82, 1.0], wait, 0.26);
-        through(&self.ripple, scale, &[0.25, 1.0], wait, 0.42);
-        let seen = [0.0, 0.95, 0.0];
-        through(&self.ripple, ns_string!("opacity"), &seen, wait, 0.42);
+        // There at once and then fading, for the next act often follows within a tenth of
+        // a second, and one that has to grow first would seem to belong to that.
+        let seen = [0.95, 0.0];
+        through(&self.ripple, ns_string!("opacity"), &seen, wait, 0.36);
+        through(&self.ripple, scale, &[0.45, 1.0], wait, 0.36);
     }
 
     /// The light runs on around the ring, and the glow swells a little and settles.

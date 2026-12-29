@@ -25,6 +25,7 @@ use super::{
 };
 use crate::{
     Act, Asked, Key, Look, Outcome, Part, Refusal, Report, Target, difference,
+    known::Known,
     model::{is_a_number, is_a_switch, same_number},
     way::{self, Done},
     weighty::{self, is_weighty},
@@ -112,6 +113,8 @@ pub struct Hand {
     first: u32,
     /// The parts of the last look, by number.
     pub(super) parts: HashMap<u32, Element>,
+    /// What numbers meant that are gone since.
+    known: Known,
     ear: Ear,
     /// The app draws with Chromium and may still be getting ready.
     starting: bool,
@@ -223,6 +226,7 @@ impl Hand {
             next: first,
             first,
             parts: HashMap::new(),
+            known: Known::default(),
             ear: Ear::on(pid),
             starting,
             needs_sight: starting,
@@ -266,6 +270,19 @@ impl Hand {
     /// Reads every window. The menu bar is left out: its first menu names the
     /// person's recent files, and `Act::Menu` reaches the commands by name.
     pub fn look(&mut self) -> Result<Look, Refusal> {
+        let look = self.see()?;
+        self.known.remember(&look);
+        Ok(look)
+    }
+
+    /// The part that is meant, in the look of now: some apps give a part a new number at
+    /// each look, and a number of before then stands for the part in its place.
+    pub fn meant_now(&self, look: &Look, target: &Target) -> Result<Target, Refusal> {
+        self.known.of_now(look, target)
+    }
+
+    /// A look whose numbers nobody is told.
+    pub(super) fn see(&mut self) -> Result<Look, Refusal> {
         let started = Instant::now();
         if self.needs_sight {
             self.come_into_sight();
@@ -336,7 +353,9 @@ impl Hand {
 
     /// Shows where the next act will be, once that is in sight and there is no doubt which.
     fn set_out(&mut self, look: &Look) {
-        let meant = |p: &&Part| match &self.then_at {
+        let then_at = self.then_at.as_ref();
+        let then_at = then_at.and_then(|target| self.meant_now(look, target).ok());
+        let meant = |p: &&Part| match &then_at {
             Some(Target::Id(id)) => p.id == *id,
             Some(Target::Named { name, .. }) => p.name == *name,
             None => false,
@@ -555,6 +574,7 @@ impl Hand {
         // Some apps bring themselves forward when they open a dialog. Nobody
         // can keep them from it, but the person gets the front back at once.
         self.came_forward = false;
+        // A refusal can name its numbers.
         let before = self.look()?;
         let focus = before.parts.iter().rfind(|p| p.focused).map(|p| p.id);
         if let Some(after) = self.after.take().filter(|_| self.wary) {
@@ -753,6 +773,9 @@ impl Hand {
         report.took_ms = started.elapsed().as_millis() as u64;
         let meant = meant.filter(|_| !several);
         self.note(act, meant, before, &report, after.as_ref());
+        if let Some(after) = &after {
+            self.known.remember(after);
+        }
         self.after = after;
         Ok(report)
     }
@@ -890,7 +913,7 @@ impl Hand {
         target: &Target,
         can: impl Fn(&Part) -> bool,
     ) -> Result<(Part, Element), Refusal> {
-        let mut found: Vec<&Part> = match &target.settled(look)? {
+        let mut found: Vec<&Part> = match &self.meant_now(look, target)?.settled(look)? {
             Target::Id(id) => look.parts.iter().filter(|p| p.id == *id).collect(),
             Target::Named { name, role } => {
                 let called = |by: fn(&Part) -> Option<&str>| -> Vec<&Part> {
@@ -1033,6 +1056,9 @@ impl Hand {
     /// Presses the part, or what it lies in: a person clicks the words on a
     /// button and the text in a row.
     pub(super) fn press_here(&mut self, part: &Part, element: &Element) -> Result<(), Refusal> {
+        if part.role == "Group" && ax::is_an_entry_of_qt(element) {
+            return self.click_on(element);
+        }
         let mut here = element.clone();
         for step in 0..=MOST_STEPS_OUT {
             let actions = ax::actions(&here);
@@ -1070,11 +1096,19 @@ impl Hand {
             return self.send(element, "AXPress");
         }
         // Drawn by the app for a pointer alone.
+        self.click_on(element)
+    }
+
+    fn click_on(&mut self, element: &Element) -> Result<(), Refusal> {
         let (x, y, w, h) = ax::frame(element).ok_or(Refusal::CannotPress)?;
         let middle = (x + w / 2.0, y + h / 2.0);
         // Something else of the app may lie over it by now and would take the click.
         let there = ax::lies_at(&self.app, middle).ok_or(Refusal::CannotPress)?;
-        if !lies_in(&there, element) && !lies_in(element, &there) {
+        // An app that makes its parts anew at each question hands over another one in its place.
+        let same = |a: &Element, b: &Element| {
+            ax::is_an_entry_of_qt(a) && ax::is_an_entry_of_qt(b) && ax::frame(a) == ax::frame(b)
+        };
+        if !lies_in(&there, element) && !lies_in(element, &there) && !same(&there, element) {
             return Err(Refusal::CannotPress);
         }
         self.click(middle, 1)
@@ -1135,9 +1169,7 @@ impl Hand {
     pub(super) fn wait_until_gone(&mut self, id: u32) {
         let started = Instant::now();
         while started.elapsed() < MENU_OPENS_WITHIN
-            && self
-                .look()
-                .is_ok_and(|l| l.parts.iter().any(|p| p.id == id))
+            && self.see().is_ok_and(|l| l.parts.iter().any(|p| p.id == id))
         {
             sleep(BETWEEN_LOOKS);
         }
@@ -1150,7 +1182,7 @@ impl Hand {
         loop {
             sleep(BETWEEN_LOOKS);
             let waited = started.elapsed();
-            let Ok(now) = self.look() else {
+            let Ok(now) = self.see() else {
                 if waited < LONGEST_WAIT {
                     continue;
                 }

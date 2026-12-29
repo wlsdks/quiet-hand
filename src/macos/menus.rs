@@ -18,6 +18,8 @@ use crate::{Key, Look, Part, Refusal};
 const MOST_STEPS_OUT: usize = 8;
 /// The longest the app may be in front for one command.
 const LONGEST_BORROWED: Duration = Duration::from_millis(900);
+/// Of an inner menu, such as the documents opened of late.
+const MOST_INNER_TOLD: usize = 25;
 const FRONT_COMES_WITHIN: Duration = Duration::from_millis(300);
 /// Time for an app to say anew what is on. Its menu is open meanwhile.
 const SAYS_ANEW_WITHIN: Duration = Duration::from_millis(200);
@@ -105,7 +107,7 @@ impl Hand {
             self.press(part, element)?;
             let started = Instant::now();
             while started.elapsed() < MENU_OPENS_WITHIN {
-                let look = self.look()?;
+                let look = self.see()?;
                 // Chromium keeps entries without a name after the menu closed.
                 let items: Vec<Part> = look
                     .parts
@@ -196,7 +198,7 @@ impl Hand {
         let mut drawn = Vec::new();
         while started.elapsed() < MENU_OPENS_WITHIN {
             sleep(BETWEEN_LOOKS);
-            let look = self.look()?;
+            let look = self.see()?;
             let (in_page, of_the_system) = new_parts(&look, &known);
             if of_the_system.iter().any(|p| p.role == "MenuItem") {
                 return self.pick_from(&of_the_system, path);
@@ -208,7 +210,7 @@ impl Hand {
                 }
                 continue;
             };
-            if let Some(entry) = drawn.iter().find(|p| p.pressable && p.name == *first) {
+            if let Some(entry) = called(&drawn, first) {
                 self.press_drawn(entry)?;
                 return inner.iter().try_for_each(|n| self.pick_drawn(n, &known));
             }
@@ -222,8 +224,8 @@ impl Hand {
         let mut drawn = Vec::new();
         while started.elapsed() < MENU_OPENS_WITHIN {
             sleep(BETWEEN_LOOKS);
-            drawn = new_parts(&self.look()?, known).0;
-            if let Some(entry) = drawn.iter().find(|p| p.pressable && p.name == *name) {
+            drawn = new_parts(&self.see()?, known).0;
+            if let Some(entry) = called(&drawn, name) {
                 return self.press_drawn(entry);
             }
         }
@@ -354,10 +356,42 @@ impl Hand {
         Ok(())
     }
 
+    /// All commands of the menu bar in words, one menu a line. Nothing is opened, so an
+    /// entry that the app adds only on opening can be missing.
+    pub fn menu_bar(&self) -> String {
+        let bar = ax::value(&self.app, "AXMenuBar").ok();
+        let bar = bar.and_then(|bar| ax::element(&bar));
+        let mut told = String::new();
+        // The first menu is the system's own.
+        for (n, menu) in bar.iter().flat_map(children).skip(1).enumerate() {
+            let mut entries = Vec::new();
+            for entry in children(&menu).iter().flat_map(children) {
+                let name = title(&entry);
+                if name.is_empty() {
+                    continue;
+                }
+                let inner: Vec<Element> = children(&entry).iter().flat_map(children).collect();
+                // What opens further in the app's own menu starts other apps.
+                if inner.is_empty() {
+                    entries.push(format!("{name:?}"));
+                } else if n > 0 {
+                    let names = inner.iter().map(title).filter(|t| !t.is_empty());
+                    let names: Vec<String> = names.take(MOST_INNER_TOLD).collect();
+                    entries.push(format!("{name:?} > {names:?}"));
+                }
+            }
+            told += &format!("{:?}: {}\n", title(&menu), entries.join(", "));
+        }
+        told
+    }
+
     pub(super) fn menu(&mut self, path: &[String]) -> Result<(), Refusal> {
         let bar = ax::value(&self.app, "AXMenuBar").map_err(ax::refusal)?;
         let mut here = ax::element(&bar).ok_or(Refusal::NoSuchPart)?;
         self.stays_here(path)?;
+        if path.is_empty() {
+            return Err(Refusal::only(Vec::new()));
+        }
         let mut title_in_bar = None;
         for (step, name) in path.iter().enumerate() {
             let mut entries = children(&here);
@@ -433,6 +467,30 @@ fn title(element: &Element) -> String {
         .unwrap_or_default()
 }
 
+/// The entry of a menu that a page draws. There the key of a command is part of its name,
+/// as in "Estimate T", and who saw a picture says "Estimate". Of several none is taken.
+fn called<'a>(drawn: &'a [Part], name: &str) -> Option<&'a Part> {
+    let mut entries = drawn.iter().filter(|p| p.pressable);
+    if let Some(entry) = entries.clone().find(|p| p.name == *name) {
+        return Some(entry);
+    }
+    let is_a_key = |rest: &str| {
+        let mut letters = rest.chars();
+        let last = letters.next_back();
+        last.is_some_and(|l| l.is_ascii_uppercase())
+            && (letters.as_str().is_empty()
+                || letters
+                    .as_str()
+                    .ends_with(['+', '\u{2318}', '\u{21e7}', '\u{2325}', '\u{2303}']))
+    };
+    let with_key = |p: &&Part| {
+        let rest = p.name.strip_prefix(name);
+        p.role == "MenuItem" && rest.and_then(|r| r.strip_prefix(' ')).is_some_and(is_a_key)
+    };
+    let found = entries.find(with_key);
+    found.filter(|_| !entries.any(|p| with_key(&p)))
+}
+
 /// What has come up, apart what a page draws and what the system does.
 fn new_parts(look: &Look, known: &HashSet<u32>) -> (Vec<Part>, Vec<Part>) {
     let mut page = None;
@@ -488,6 +546,29 @@ fn entries(menu: &[Part], from: usize, depth: u16) -> Vec<(usize, &Part)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_key_of_a_command_may_be_left_out() {
+        let menu = |names: &[&str]| -> Vec<Part> {
+            let entry = |name: &&str| Part {
+                role: "MenuItem".into(),
+                name: (*name).into(),
+                pressable: true,
+                ..Part::default()
+            };
+            names.iter().map(entry).collect()
+        };
+        let found = |names: &[&str], name| called(&menu(names), name).map(|p| p.name.clone());
+        let all = ["Estimate T", "Delete Ctrl+D", "Move to Someday", "Level 1"];
+        assert_eq!(found(&all, "Estimate").as_deref(), Some("Estimate T"));
+        assert_eq!(found(&all, "Delete").as_deref(), Some("Delete Ctrl+D"));
+        for no in ["Move", "Move to", "Level", "Est", ""] {
+            assert_eq!(found(&all, no), None, "{no}");
+        }
+        assert_eq!(found(&["Plan A", "Plan B"], "Plan"), None);
+        let exact = found(&["Plan A", "Plan"], "Plan");
+        assert_eq!(exact.as_deref(), Some("Plan"));
+    }
 
     #[test]
     fn the_entries_of_an_inner_menu_are_its_own() {

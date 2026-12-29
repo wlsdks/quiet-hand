@@ -271,6 +271,12 @@ pub enum Refusal {
     /// The entry starts another app, which the person may not have allowed.
     LeadsElsewhere,
     NoSuchPart,
+    /// The number was given by a look, and what it meant is not there as it was.
+    Gone {
+        was: String,
+        /// What reads the same now, and may be another one.
+        now: Vec<u32>,
+    },
     Ambiguous {
         ids: Vec<u32>,
     },
@@ -341,6 +347,13 @@ impl std::fmt::Display for Refusal {
                 f.write_str("this menu hands things to other apps, so it is not used")
             }
             Self::NoSuchPart => f.write_str("no such part; look again"),
+            Self::Gone { was, now } => {
+                write!(f, "this part is gone, or what is around it is another now. It was: {was}. ")?;
+                match now[..] {
+                    [] => f.write_str("Nothing reads so any more; look again"),
+                    _ => write!(f, "What reads so now: {now:?}; look again if you do not know which"),
+                }
+            }
             Self::Ambiguous { ids } => write!(f, "several parts have this name: {ids:?}"),
             Self::Secret => f.write_str("a password field is neither read nor written"),
             Self::SwitchedOff => f.write_str("the app has switched this off"),

@@ -137,7 +137,7 @@ fn is_written_in(part: &Part) -> bool {
     )
 }
 
-fn line(part: &Part) -> String {
+pub(crate) fn line(part: &Part) -> String {
     let mut out = format!("{} {}", part.id, part.role);
     if !part.name.is_empty() {
         let _ = write!(out, " {}", quoted(&part.name, LONGEST));
